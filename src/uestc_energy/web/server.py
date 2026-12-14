@@ -20,7 +20,7 @@ from .. import __version__
 from ..core import browser_login, notify
 from ..core.client import Client
 from ..runtime import monitor as monitor_mod, scheduler
-from ..storage import config, log as log_mod
+from ..storage import config, log as log_mod, migration
 from ..storage.history import HistoryStore
 from ..storage.models import split_tags
 
@@ -222,6 +222,44 @@ class AppRuntime:
         safe_name = "".join(ch for ch in uname if ch.isalnum() or ch in ("-", "_")) or "user"
         filename = f"uestc-energy-{safe_name}-{range_key}.csv"
         return filename, csv_text
+
+    def export_data_archive(self, mode: str = "dpapi") -> tuple[str, bytes]:
+        with self._cfg_lock:
+            self._reload_cfg_locked()
+            cfg = copy.deepcopy(self._cfg)
+        self.state_store.reload()
+        filename, payload = migration.export_archive(
+            cfg,
+            self.history_store,
+            self.state_store,
+            mode=mode,
+        )
+        self.log(f"已导出数据迁移包：{filename}（模式：{mode}）")
+        return filename, payload
+
+    def import_data_archive(self, archive_bytes: bytes) -> dict[str, Any]:
+        with self._cfg_lock:
+            self._reload_cfg_locked()
+            summary = migration.import_archive(
+                archive_bytes,
+                self._cfg,
+                self.history_store,
+                self.state_store,
+            )
+            self._cfg = config.load()
+            masked = config.mask_config(self._cfg)
+        state_snap = self.state_store.snapshot()
+        self.log(
+            f"已导入迁移包：用户 {summary['users']} 个、渠道 {summary['channels']} 个、"
+            f"新增历史记录 {summary['historyImported']} 条"
+        )
+        self.event_hub.publish("config", masked)
+        self.event_hub.publish("state", state_snap)
+        return {
+            **summary,
+            "config": masked,
+            "state": state_snap,
+        }
 
     # ---------- 设置 ----------
     def _sync_scheduler_if_enabled(self, interval: int, unit: str = "minute") -> dict[str, Any] | None:
@@ -848,6 +886,26 @@ class WebServer:
                             "text/csv; charset=utf-8",
                             extra_headers={"Content-Disposition": f'attachment; filename="{filename}"'},
                         )
+                        return
+
+                    if method == "GET" and path == "/api/data/export":
+                        mode = (query.get("mode") or ["dpapi"])[0]
+                        filename, zip_bytes = rt.export_data_archive(mode=mode)
+                        self._send_bytes(
+                            zip_bytes,
+                            "application/zip",
+                            extra_headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+                        )
+                        return
+
+                    if method == "POST" and path == "/api/data/import":
+                        length = int(self.headers.get("Content-Length") or "0")
+                        if length <= 0:
+                            raise ValueError("请选择要导入的 .zip 迁移包")
+                        if length > migration.MAX_IMPORT_BYTES:
+                            raise ValueError("迁移包体积不能超过 50 MB")
+                        raw_zip = self.rfile.read(length)
+                        self._send_json(rt.import_data_archive(raw_zip))
                         return
 
                     body = self._read_json() if method in ("POST", "PUT") else {}

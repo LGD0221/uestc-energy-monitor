@@ -25,6 +25,7 @@
         <button id="btnCheckNow">立即检查</button>
         <button id="btnToggleMonitor" class="btn-primary">开始监控</button>
         <button id="btnRecharge" type="button">去充值</button>
+        <button id="btnMigration" type="button">数据迁移</button>
         <button id="btnOpenDir">配置目录</button>
         <button id="btnTheme" title="切换主题">🌓</button>
       </div>
@@ -269,6 +270,33 @@
     <div class="modal-foot">
       <button type="button" onclick="channelModal.close()">取消</button>
       <button type="button" class="btn-primary" id="btnSaveChannel">保存</button>
+    </div>
+  </dialog>
+
+  <!-- 数据迁移弹窗 -->
+  <dialog id="migrationModal">
+    <h3 style="margin:0">数据导出与迁移</h3>
+    <div class="modal-fields">
+      <div class="field">
+        <label>导出迁移包（.zip）</label>
+        <div class="muted" style="font-size:12px">包含配置、余额快照与 SQLite 历史数据库，全程不含明文密钥。同机换目录或升级版本导入后，本机 DPAPI 加密的密钥与登录态可直接复用。</div>
+      </div>
+      <label class="check-row"><input id="exportRedacted" type="checkbox"> 完全脱敏（剥离加密密钥与登录会话，适合归档）</label>
+      <div>
+        <button type="button" class="btn-primary btn-sm" id="btnExportData">导出迁移包 (.zip)</button>
+      </div>
+      <hr style="border:none;border-top:1px solid var(--border);margin:4px 0">
+      <div class="field">
+        <label for="importFile">导入迁移包（.zip）</label>
+        <input id="importFile" type="file" accept=".zip">
+        <div class="muted" style="font-size:12px">导入将更新设置与列表，并按时间去重合入历史记录；换机导入后仅需补填渠道密钥并重新登录。</div>
+      </div>
+      <div>
+        <button type="button" class="btn-sm" id="btnImportData">导入迁移包</button>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button type="button" onclick="migrationModal.close()">关闭</button>
     </div>
   </dialog>
 

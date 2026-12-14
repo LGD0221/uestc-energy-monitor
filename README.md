@@ -137,7 +137,7 @@ python scripts/build_portable.py --zip
 
 ## 配置文件与数据目录
 
-`config.json` 与 `data/` 均位于程序同级目录（打包版为可执行文件所在目录；源码运行为仓库根目录）。迁移机器时可整个文件夹打包拷贝（Windows 下 DPAPI 加密字段换机后需重新填写一次密码/秘钥）。
+`config.json` 与 `data/` 均位于程序同级目录（打包版为可执行文件所在目录；源码运行为仓库根目录）。如需升级版本、更换目录或迁移到新电脑，推荐直接在 Web 面板顶栏点击 **「数据迁移」** 一键导出/导入 `.zip` 迁移包（内置 `config.json`、`data/state.json` 与 SQLite 在线备份的 `data/history.db`，全程不含明文密钥；同机换目录或升级版本导入后 DPAPI 密钥与登录态可直接复用，换机导入后仅需补填渠道密钥并重新登录，历史记录会自动按时间去重合入）。
 
 - **全局配置**：`intervalMinutes`（应用内轮询间隔，默认 `30`，最小 `1`）、`scheduleUnit`（定时任务单位：`minute` / `hour` / `day`，默认 `minute`）、`scheduleInterval`（定时任务间隔，默认 `30`）、`thresholdYuan`（默认 `10.0`）、`repeatNotifyHours`（默认 `12`，设为 `0` 表示每次超阈值均告警）、`channelTags`（默认 `[]`，全局默认推送渠道标签列表）。
 - **用户项（`users[]`）**：`name`、`username`、`enabled`（默认 `true`），以及可选覆盖项 `thresholdYuan`、`channelTags`（旧配置中的 `password` / `fingerprint` 字段会被自动忽略）。

@@ -595,6 +595,53 @@ const RECHARGE_URL = "https://wx.weiweixiao.net/index.php/Wap/ModZhjf/itemList/t
 
 document.getElementById("btnRecharge").onclick = () =>
   window.open(RECHARGE_URL, "_blank", "noopener,noreferrer");
+document.getElementById("btnMigration").onclick = () => {
+  document.getElementById("importFile").value = "";
+  document.getElementById("migrationModal").showModal();
+};
+document.getElementById("btnExportData").onclick = () => {
+  const redacted = document.getElementById("exportRedacted").checked;
+  const mode = redacted ? "redacted" : "dpapi";
+  const url = `/api/data/export?mode=${encodeURIComponent(mode)}&token=${encodeURIComponent(TOKEN)}`;
+  window.open(url, "_blank");
+  toast(redacted ? "已开始下载脱敏迁移包" : "已开始下载数据迁移包");
+};
+document.getElementById("btnImportData").onclick = async () => {
+  const input = document.getElementById("importFile");
+  const file = input.files && input.files[0];
+  if (!file) {
+    toast("请先选择 .zip 迁移包文件");
+    return;
+  }
+  if (!confirm("导入将覆盖当前设置并合入历史记录，确定继续？")) return;
+  const btn = document.getElementById("btnImportData");
+  btn.disabled = true;
+  try {
+    const res = await fetch("/api/data/import", {
+      method: "POST",
+      headers: {
+        "X-Session-Token": TOKEN,
+        "Content-Type": "application/zip",
+      },
+      body: file,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (data.config) state.config = data.config;
+    if (data.state) state.runtimeState = data.state;
+    renderSettings();
+    renderUsers();
+    renderChannels();
+    refreshHistory();
+    document.getElementById("migrationModal").close();
+    const extra = data.reenterSecretsHint ? "（跨机迁移请补填渠道密钥并重新登录）" : "";
+    toast(`导入成功：合入 ${data.historyImported || 0} 条历史记录${extra}`);
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+};
 document.getElementById("btnOpenDir").onclick = () =>
   api("/api/app/open-dir", "POST").catch(e => toast(e.message));
 document.getElementById("btnClearLogs").onclick = () =>

@@ -252,3 +252,59 @@ class HistoryStore:
                 pt.get("meter") or "",
             ])
         return buf.getvalue()
+
+    def backup_to(self, dest_path: Path) -> int:
+        """使用 SQLite online backup API 导出一致的独立数据库文件（自动合入 WAL），返回记录条数。"""
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        with self._lock:
+            with contextlib.closing(self._connect()) as src_conn:
+                with contextlib.closing(sqlite3.connect(str(dest_path))) as dst_conn:
+                    src_conn.backup(dst_conn)
+                    row = dst_conn.execute("SELECT COUNT(*) FROM readings").fetchone()
+                    return int(row[0]) if row else 0
+
+    def import_from(self, src_path: Path) -> int:
+        """从另一个 SQLite 历史库安全合入 readings（按 (ts, username) 去重），返回新增条数。"""
+        with contextlib.closing(sqlite3.connect(str(src_path), timeout=10.0)) as src_conn:
+            src_conn.row_factory = sqlite3.Row
+            table = src_conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='readings'"
+            ).fetchone()
+            if not table:
+                raise ValueError("历史数据库缺少 readings 表")
+            rows = src_conn.execute(
+                "SELECT ts, username, balance, kwh, room, meter FROM readings ORDER BY ts ASC, id ASC"
+            ).fetchall()
+
+        if not rows:
+            return 0
+
+        inserted = 0
+        with self._lock:
+            with contextlib.closing(self._connect()) as dst_conn:
+                existing_keys = {
+                    (int(r[0]), str(r[1]))
+                    for r in dst_conn.execute("SELECT ts, username FROM readings").fetchall()
+                }
+                to_insert = []
+                for r in rows:
+                    key = (int(r["ts"]), str(r["username"]).strip())
+                    if not key[1] or key in existing_keys:
+                        continue
+                    existing_keys.add(key)
+                    to_insert.append((
+                        key[0],
+                        key[1],
+                        float(r["balance"]),
+                        None if r["kwh"] is None else float(r["kwh"]),
+                        r["room"],
+                        r["meter"],
+                    ))
+                if to_insert:
+                    dst_conn.executemany(
+                        "INSERT INTO readings (ts, username, balance, kwh, room, meter) VALUES (?, ?, ?, ?, ?, ?)",
+                        to_insert,
+                    )
+                    dst_conn.commit()
+                    inserted = len(to_insert)
+        return inserted

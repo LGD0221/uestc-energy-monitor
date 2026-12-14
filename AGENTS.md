@@ -19,7 +19,8 @@ Guidance for AI coding agents working in `uestc-energy-monitor`.
   - `models.py`: Dataclasses (`AppConfig`, `UserConfig`, `ChannelConfig`, `UserState`) and normalization helpers.
   - `config.py`: Atomic JSON load/save, DPAPI encryption/decryption (`SECRET_FIELDS`), Web UI masking (`mask_config`), `StateStore`.
   - `secret.py`: Windows DPAPI `protect`/`unprotect` and `icacls` ACL tightening.
-  - `history.py`: SQLite WAL history store, recharge-jump filtering, daily usage & days-left estimation, CSV export.
+  - `history.py`: SQLite WAL history store, recharge-jump filtering, daily usage & days-left estimation, CSV export, online backup/merge.
+  - `migration.py`: Zero-plaintext `.zip` migration archive export (`dpapi` / `redacted`) and safe import/merge.
   - `log.py`: Rotating file logger (`data/logs/app.log`, 1 MB × 3) + log listeners.
 - `src/uestc_energy/runtime/`:
   - `app.py`: Tray + Web server orchestration.
@@ -32,7 +33,7 @@ Guidance for AI coding agents working in `uestc-energy-monitor`.
   - `server.py`: Local `127.0.0.1` REST + SSE server, `AppRuntime`, `EventHub`.
   - `static/`: `index.html`, `styles.css`, `app.js`, `charts.js`, `icon.svg`, `icon.png`, `icon.ico`.
 - `scripts/`: `build_portable.py`, `launcher.cs`.
-- `tests/`: `unittest` suite (`test_api`, `test_auth`, `test_browser_login`, `test_dev_reload`, `test_history`, `test_models_config`, `test_monitor`, `test_notify`, `test_scheduler`, `test_web_api`).
+- `tests/`: `unittest` suite (`test_api`, `test_auth`, `test_browser_login`, `test_dev_reload`, `test_history`, `test_migration`, `test_models_config`, `test_monitor`, `test_notify`, `test_scheduler`, `test_web_api`).
 
 ## Essential Commands
 
