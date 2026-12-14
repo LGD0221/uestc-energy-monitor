@@ -62,17 +62,19 @@ function fmtCountdown(sec) {
 function renderMonitor() {
   const badge = document.getElementById("monitorBadge");
   const text = document.getElementById("countdownText");
-  const btnStart = document.getElementById("btnStart");
+  const btn = document.getElementById("btnToggleMonitor");
   if (state.monitor.running) {
     badge.className = "badge badge-ok";
     badge.textContent = "监控中";
     text.textContent = state.monitor.seconds > 0 ? fmtCountdown(state.monitor.seconds) : "正在执行本轮检查…";
-    btnStart.disabled = true;
+    btn.textContent = "停止监控";
+    btn.className = "btn-danger";
   } else {
     badge.className = "badge badge-idle";
     badge.textContent = "未运行";
     text.textContent = "未启动后台倒计时（可随时手动检查或启用系统定时任务）";
-    btnStart.disabled = false;
+    btn.textContent = "开始监控";
+    btn.className = "btn-primary";
   }
 }
 
@@ -104,15 +106,91 @@ function renderScheduler() {
   }
 }
 
+const SCHED_LIMITS = {
+  minute: { max: 1439, label: "定时任务检查间隔（分钟，1-1439）" },
+  hour: { max: 23, label: "定时任务检查间隔（小时，1-23）" },
+  day: { max: 365, label: "定时任务检查间隔（天，1-365）" },
+};
+
+function syncScheduleUnitUi(clampValue = false) {
+  const unitEl = document.getElementById("setScheduleUnit");
+  const valEl = document.getElementById("setScheduleInterval");
+  const labelEl = document.getElementById("schedIntervalLabel");
+  const unit = SCHED_LIMITS[unitEl.value] ? unitEl.value : "minute";
+  const spec = SCHED_LIMITS[unit];
+  valEl.max = String(spec.max);
+  labelEl.textContent = spec.label;
+  if (clampValue && valEl.value !== "") {
+    const n = Math.round(Number(valEl.value));
+    if (Number.isFinite(n)) {
+      valEl.value = String(Math.max(1, Math.min(spec.max, n)));
+    }
+  }
+}
+
+let selectedGlobalTags = [];
+
+function renderGlobalTagPicker() {
+  const wrap = document.getElementById("setTagsPicker");
+  if (!wrap) return;
+  const channels = (state.config && state.config.channels) || [];
+  const seen = new Set();
+  const options = [];
+  for (const ch of channels) {
+    const tag = String(ch.tag || "").trim();
+    if (!tag || seen.has(tag)) continue;
+    seen.add(tag);
+    options.push({ tag, enabled: !!ch.enabled, missing: false });
+  }
+  for (const tag of selectedGlobalTags) {
+    if (tag && !seen.has(tag)) {
+      seen.add(tag);
+      options.push({ tag, enabled: false, missing: true });
+    }
+  }
+
+  const allActive = selectedGlobalTags.length === 0;
+  const parts = [
+    `<button type="button" class="tag-chip ${allActive ? "active" : ""}" data-all="1">全部启用渠道</button>`,
+  ];
+  for (const opt of options) {
+    const isActive = selectedGlobalTags.includes(opt.tag);
+    const hint = opt.missing ? "（已删除）" : (!opt.enabled ? "（未启用）" : "");
+    parts.push(
+      `<button type="button" class="tag-chip ${isActive ? "active" : ""} ${!opt.enabled ? "disabled-ch" : ""}" data-tag="${escapeHtml(opt.tag)}">${escapeHtml(opt.tag)}${hint ? `<span class="tag-chip-hint">${hint}</span>` : ""}</button>`
+    );
+  }
+  wrap.innerHTML = parts.join("");
+  wrap.querySelectorAll(".tag-chip").forEach(btn => {
+    btn.onclick = () => {
+      if (btn.dataset.all === "1") {
+        selectedGlobalTags = [];
+      } else {
+        const tag = btn.dataset.tag;
+        if (selectedGlobalTags.includes(tag)) {
+          selectedGlobalTags = selectedGlobalTags.filter(t => t !== tag);
+        } else {
+          selectedGlobalTags = [...selectedGlobalTags, tag];
+        }
+      }
+      renderGlobalTagPicker();
+    };
+  });
+}
+
 function renderSettings() {
   const c = state.config;
   if (!c) return;
   document.getElementById("setInterval").value = c.intervalMinutes;
+  const unit = SCHED_LIMITS[c.scheduleUnit] ? c.scheduleUnit : "minute";
+  document.getElementById("setScheduleUnit").value = unit;
   document.getElementById("setScheduleInterval").value =
-    c.scheduleIntervalMinutes != null ? c.scheduleIntervalMinutes : c.intervalMinutes;
+    c.scheduleInterval != null ? c.scheduleInterval : c.intervalMinutes;
+  syncScheduleUnitUi(false);
   document.getElementById("setThreshold").value = c.thresholdYuan;
   document.getElementById("setRepeat").value = c.repeatNotifyHours;
-  document.getElementById("setTags").value = (c.channelTags || []).join(", ");
+  selectedGlobalTags = Array.isArray(c.channelTags) ? [...c.channelTags] : [];
+  renderGlobalTagPicker();
 }
 
 // ---------- 渲染：历史趋势与 KPI ----------
@@ -236,7 +314,15 @@ function renderChannels() {
       (ch, idx) => `<tr>
         <td>${escapeHtml(ch.tag)}</td>
         <td>${escapeHtml(ch.type)}</td>
-        <td><span class="badge ${ch.enabled ? "badge-ok" : "badge-idle"}">${ch.enabled ? "已启用" : "已停用"}</span></td>
+        <td>
+          <label class="switch-wrap" title="切换启用状态">
+            <span class="switch">
+              <input type="checkbox" ${ch.enabled ? "checked" : ""} onchange="toggleChannelEnabled(${idx}, this.checked)">
+              <span class="switch-slider"></span>
+            </span>
+            <span class="${ch.enabled ? "" : "muted"}">${ch.enabled ? "已启用" : "已停用"}</span>
+          </label>
+        </td>
         <td class="muted">${escapeHtml(ch.targetPreview || "未填写")}</td>
         <td><div class="actions-cell">
           <button class="btn-sm" onclick="openChannelModal(${idx})">编辑</button>
@@ -350,9 +436,33 @@ document.getElementById("btnSaveChannel").onclick = async () => {
         : await api(`/api/channels/${editChannelIdx}`, "PUT", payload);
     state.config = res.config;
     renderChannels();
+    renderGlobalTagPicker();
     document.getElementById("channelModal").close();
     toast("渠道已保存");
   } catch (err) {
+    toast(err.message);
+  }
+};
+
+window.toggleChannelEnabled = async function (idx, enabled) {
+  const ch = (state.config && state.config.channels && state.config.channels[idx]) || null;
+  if (!ch) return;
+  try {
+    const res = await api(`/api/channels/${idx}`, "PUT", {
+      tag: ch.tag,
+      type: ch.type,
+      enabled: !!enabled,
+      smtpHost: ch.smtpHost,
+      smtpPort: ch.smtpPort,
+      username: ch.username,
+      to: ch.to,
+    });
+    state.config = res.config;
+    renderChannels();
+    renderGlobalTagPicker();
+    toast(`${ch.tag} 已${enabled ? "启用" : "停用"}`);
+  } catch (err) {
+    renderChannels();
     toast(err.message);
   }
 };
@@ -363,6 +473,7 @@ window.deleteChannel = async function (idx) {
     const res = await api(`/api/channels/${idx}`, "DELETE");
     state.config = res.config;
     renderChannels();
+    renderGlobalTagPicker();
     toast("已删除渠道");
   } catch (err) {
     toast(err.message);
@@ -411,14 +522,17 @@ document.getElementById("btnExportCsv").onclick = () => {
 };
 
 // ---------- 顶部与卡片操作 ----------
+document.getElementById("setScheduleUnit").onchange = () => syncScheduleUnitUi(true);
+
 document.getElementById("btnSaveSettings").onclick = async () => {
   try {
     const res = await api("/api/settings", "PUT", {
       intervalMinutes: document.getElementById("setInterval").value,
-      scheduleIntervalMinutes: document.getElementById("setScheduleInterval").value,
+      scheduleUnit: document.getElementById("setScheduleUnit").value,
+      scheduleInterval: document.getElementById("setScheduleInterval").value,
       thresholdYuan: document.getElementById("setThreshold").value,
       repeatNotifyHours: document.getElementById("setRepeat").value,
-      channelTags: document.getElementById("setTags").value,
+      channelTags: selectedGlobalTags,
     });
     state.config = res.config;
     renderSettings();
@@ -436,19 +550,24 @@ document.getElementById("btnSaveSettings").onclick = async () => {
 
 document.getElementById("btnCheckNow").onclick = () =>
   api("/api/monitor/check-now", "POST").then(() => toast("已触发立即检查")).catch(e => toast(e.message));
-document.getElementById("btnStart").onclick = () =>
-  api("/api/monitor/start", "POST").then(m => { state.monitor = m; renderMonitor(); }).catch(e => toast(e.message));
-document.getElementById("btnStop").onclick = () =>
-  api("/api/monitor/stop", "POST").then(m => { state.monitor = m; renderMonitor(); }).catch(e => toast(e.message));
+document.getElementById("btnToggleMonitor").onclick = () => {
+  const endpoint = state.monitor.running ? "/api/monitor/stop" : "/api/monitor/start";
+  api(endpoint, "POST").then(m => { state.monitor = m; renderMonitor(); }).catch(e => toast(e.message));
+};
 document.getElementById("btnTestNotify").onclick = () =>
   api("/api/channels/test", "POST").then(() => toast("已发送测试推送，请查看日志")).catch(e => toast(e.message));
+const RECHARGE_URL = "https://wx.weiweixiao.net/index.php/Wap/ModZhjf/itemList/token/usgMkdVR6BGAAAAWPwAVGQ/id/skIWNmy96BGAAAAWPwAVGQ.html";
+
+document.getElementById("btnRecharge").onclick = () =>
+  window.open(RECHARGE_URL, "_blank", "noopener,noreferrer");
 document.getElementById("btnOpenDir").onclick = () =>
   api("/api/app/open-dir", "POST").catch(e => toast(e.message));
 document.getElementById("btnClearLogs").onclick = () =>
   api("/api/logs/clear", "POST").then(() => { document.getElementById("logBox").textContent = ""; });
 document.getElementById("btnSchedEnable").onclick = () =>
   api("/api/scheduler/enable", "POST", {
-    scheduleIntervalMinutes: document.getElementById("setScheduleInterval").value,
+    scheduleUnit: document.getElementById("setScheduleUnit").value,
+    scheduleInterval: document.getElementById("setScheduleInterval").value,
   })
     .then(s => { state.scheduler = s; renderScheduler(); toast("已注册/更新系统定时任务"); })
     .catch(e => toast(e.message));

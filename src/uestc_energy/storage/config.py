@@ -18,7 +18,8 @@ APP_DIR_NAME = "uestc-energy"
 
 DEFAULT: dict[str, Any] = {
     "intervalMinutes": 30,
-    "scheduleIntervalMinutes": 30,
+    "scheduleUnit": "minute",
+    "scheduleInterval": 30,
     "thresholdYuan": 10.0,
     "repeatNotifyHours": 12,
     "channelTags": [],
@@ -150,8 +151,11 @@ def load() -> dict[str, Any]:
         raw = json.load(fh)
     cfg = copy.deepcopy(DEFAULT)
     cfg.update(raw)
-    if "scheduleIntervalMinutes" not in raw and "intervalMinutes" in raw:
-        cfg["scheduleIntervalMinutes"] = raw["intervalMinutes"]
+    if "scheduleInterval" not in raw:
+        if "scheduleIntervalMinutes" in raw:
+            cfg["scheduleInterval"] = raw["scheduleIntervalMinutes"]
+        elif "intervalMinutes" in raw:
+            cfg["scheduleInterval"] = raw["intervalMinutes"]
     for key, fields in SECRET_FIELDS.items():
         cfg[key] = _decrypt_collection(cfg.get(key), fields)
     return AppConfig.from_dict(cfg).to_dict()
@@ -214,7 +218,8 @@ def mask_config(cfg: dict[str, Any]) -> dict[str, Any]:
 
     return {
         "intervalMinutes": normalized["intervalMinutes"],
-        "scheduleIntervalMinutes": normalized["scheduleIntervalMinutes"],
+        "scheduleUnit": normalized["scheduleUnit"],
+        "scheduleInterval": normalized["scheduleInterval"],
         "thresholdYuan": normalized["thresholdYuan"],
         "repeatNotifyHours": normalized["repeatNotifyHours"],
         "channelTags": normalized["channelTags"],

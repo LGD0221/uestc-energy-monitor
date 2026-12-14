@@ -100,15 +100,32 @@ class ChannelConfig:
         return out
 
 
-def _clamp_schedule_interval(value: Any, fallback: float = 30.0) -> int:
-    raw = fallback if value in (None, "") else value
-    return max(1, min(1439, int(round(float(raw or 30)))))
+SCHEDULE_UNIT_LIMITS: dict[str, tuple[int, int]] = {
+    "minute": (1, 1439),
+    "hour": (1, 23),
+    "day": (1, 365),
+}
+
+
+def normalize_schedule_config(
+    interval: Any,
+    unit: Any = "minute",
+    fallback: float = 30.0,
+) -> tuple[int, str]:
+    norm_unit = str(unit or "minute").strip().lower()
+    if norm_unit not in SCHEDULE_UNIT_LIMITS:
+        norm_unit = "minute"
+    min_val, max_val = SCHEDULE_UNIT_LIMITS[norm_unit]
+    raw = fallback if interval in (None, "") else interval
+    val = max(min_val, min(max_val, int(round(float(raw or 30)))))
+    return val, norm_unit
 
 
 @dataclass
 class AppConfig:
     interval_minutes: float = 30.0
-    schedule_interval_minutes: int = 30
+    schedule_unit: str = "minute"
+    schedule_interval: int = 30
     threshold_yuan: float = 10.0
     repeat_notify_hours: float = 12.0
     channel_tags: list[str] = field(default_factory=list)
@@ -118,13 +135,18 @@ class AppConfig:
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> AppConfig:
         interval = max(1.0, float(raw.get("intervalMinutes") or 30.0))
-        schedule_interval = _clamp_schedule_interval(
-            raw.get("scheduleIntervalMinutes"),
+        raw_sched_interval = raw.get("scheduleInterval")
+        if raw_sched_interval in (None, ""):
+            raw_sched_interval = raw.get("scheduleIntervalMinutes")
+        schedule_interval, schedule_unit = normalize_schedule_config(
+            raw_sched_interval,
+            raw.get("scheduleUnit"),
             fallback=interval,
         )
         return cls(
             interval_minutes=interval,
-            schedule_interval_minutes=schedule_interval,
+            schedule_unit=schedule_unit,
+            schedule_interval=schedule_interval,
             threshold_yuan=float(raw.get("thresholdYuan") if raw.get("thresholdYuan") is not None else 10.0),
             repeat_notify_hours=max(0.0, float(raw.get("repeatNotifyHours") if raw.get("repeatNotifyHours") is not None else 12.0)),
             channel_tags=split_tags(raw.get("channelTags")),
@@ -135,7 +157,8 @@ class AppConfig:
     def to_dict(self) -> dict[str, Any]:
         return {
             "intervalMinutes": self.interval_minutes,
-            "scheduleIntervalMinutes": self.schedule_interval_minutes,
+            "scheduleUnit": self.schedule_unit,
+            "scheduleInterval": self.schedule_interval,
             "thresholdYuan": self.threshold_yuan,
             "repeatNotifyHours": self.repeat_notify_hours,
             "channelTags": list(self.channel_tags),

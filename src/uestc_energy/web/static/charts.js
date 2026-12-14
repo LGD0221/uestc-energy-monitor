@@ -117,22 +117,25 @@
         `<text x="${W - pad.right}" y="${Number(ty) - 4}" text-anchor="end" font-size="11" fill="var(--warn)">阈值 ${threshold.toFixed(1)}元</text>`;
     }
 
-    // 充值事件标记
+    const strokeColor = mode === "kwh" ? "var(--accent)" : "var(--primary)";
+    const gradId = "grad_" + mode + "_" + Math.random().toString(36).slice(2, 7);
+
+    // 数据点圆点（默认全部显示；充值事件用更大的绿点突出）
     const rechargeMap = new Map();
     for (const r of (historyData.recharges || [])) {
       rechargeMap.set(r.ts, r);
     }
+    let dotsHtml = "";
     let rechargeHtml = "";
     filtered.forEach((p, idx) => {
+      const [cx, cy] = coords[idx];
       const r = rechargeMap.get(p.ts);
       if (r) {
-        const [cx, cy] = coords[idx];
-        rechargeHtml += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="4.5" fill="var(--success)" stroke="var(--surface)" stroke-width="1.5"/>`;
+        rechargeHtml += `<circle class="trend-dot trend-dot-recharge" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="4.5" fill="var(--success)" stroke="var(--surface)" stroke-width="1.5"/>`;
+      } else {
+        dotsHtml += `<circle class="trend-dot" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="3" fill="${strokeColor}" stroke="var(--surface)" stroke-width="1.5"/>`;
       }
     });
-
-    const strokeColor = mode === "kwh" ? "var(--accent)" : "var(--primary)";
-    const gradId = "grad_" + mode + "_" + Math.random().toString(36).slice(2, 7);
 
     container.innerHTML = `
       <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
@@ -147,9 +150,10 @@
         <path d="${areaPath}" fill="url(#${gradId})"/>
         <polyline points="${linePts}" fill="none" stroke="${strokeColor}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
         ${thresholdHtml}
+        ${dotsHtml}
         ${rechargeHtml}
         <line class="hover-line" x1="0" y1="${pad.top}" x2="0" y2="${pad.top + ch}" stroke="var(--muted)" stroke-width="1" stroke-dasharray="3 3" style="display:none"/>
-        <circle class="hover-dot" cx="0" cy="0" r="4" fill="${strokeColor}" stroke="var(--surface)" stroke-width="2" style="display:none"/>
+        <circle class="hover-dot" cx="0" cy="0" r="5" fill="${strokeColor}" stroke="var(--surface)" stroke-width="2" style="display:none"/>
         <rect class="hit-area" x="${pad.left}" y="${pad.top}" width="${cw}" height="${ch}" fill="transparent"/>
       </svg>
       <div class="chart-tooltip"></div>

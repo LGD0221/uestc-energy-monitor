@@ -87,8 +87,9 @@ def _handle_schedule(cfg: dict, args: list[str]) -> int:
             print(f"命令：{info['command']}")
         return 0
     if action == "enable":
-        interval = cfg.get("scheduleIntervalMinutes", cfg.get("intervalMinutes", 30))
-        info = scheduler.enable(interval)
+        interval = args[1] if len(args) > 1 else cfg.get("scheduleInterval", cfg.get("intervalMinutes", 30))
+        unit = args[2] if len(args) > 2 else cfg.get("scheduleUnit", "minute")
+        info = scheduler.enable(interval, unit=unit)
         print(info.get("detail") or "已注册系统定时任务")
         return 0
     if action == "disable":

@@ -35,7 +35,8 @@ class ModelsAndConfigTests(unittest.TestCase):
         model = AppConfig.from_dict(raw)
         dumped = model.to_dict()
         self.assertEqual(dumped["intervalMinutes"], 15.0)
-        self.assertEqual(dumped["scheduleIntervalMinutes"], 15)
+        self.assertEqual(dumped["scheduleUnit"], "minute")
+        self.assertEqual(dumped["scheduleInterval"], 15)
         self.assertEqual(dumped["thresholdYuan"], 12.5)
         self.assertEqual(dumped["users"][0]["thresholdYuan"], 8.0)
         self.assertNotIn("password", dumped["users"][0])
@@ -88,10 +89,20 @@ class ModelsAndConfigTests(unittest.TestCase):
         self.assertEqual(ch.smtp_port, 465)
 
     def test_schedule_interval_separate_and_clamped(self):
-        model = AppConfig.from_dict({"intervalMinutes": 15, "scheduleIntervalMinutes": 2000})
-        dumped = model.to_dict()
-        self.assertEqual(dumped["intervalMinutes"], 15.0)
-        self.assertEqual(dumped["scheduleIntervalMinutes"], 1439)
+        # 兼容旧字段 scheduleIntervalMinutes
+        legacy = AppConfig.from_dict({"intervalMinutes": 15, "scheduleIntervalMinutes": 2000}).to_dict()
+        self.assertEqual(legacy["intervalMinutes"], 15.0)
+        self.assertEqual(legacy["scheduleUnit"], "minute")
+        self.assertEqual(legacy["scheduleInterval"], 1439)
+
+        # 小时与天单位裁剪
+        hourly = AppConfig.from_dict({"scheduleUnit": "hour", "scheduleInterval": 48}).to_dict()
+        self.assertEqual(hourly["scheduleUnit"], "hour")
+        self.assertEqual(hourly["scheduleInterval"], 23)
+
+        daily = AppConfig.from_dict({"scheduleUnit": "day", "scheduleInterval": 500}).to_dict()
+        self.assertEqual(daily["scheduleUnit"], "day")
+        self.assertEqual(daily["scheduleInterval"], 365)
 
     def test_state_store_reload_reads_latest_disk_state(self):
         with tempfile.TemporaryDirectory() as tmp:

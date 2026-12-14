@@ -4,13 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>UESTC 电费监控</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='14' fill='%2300379B'/%3E%3Cpolygon points='36,12 18,35 31,35 27,52 46,28 33,28' fill='%23F08300'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
   <div class="container">
     <header>
       <div class="brand">
-        <div class="brand-icon">⚡</div>
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 64 64" width="26" height="26">
+            <polygon points="36,8 15,35 30,35 26,56 49,27 34,27" fill="#F08300"/>
+          </svg>
+        </div>
         <div>
           <h1>UESTC 电费监控 <span id="version" class="muted"></span></h1>
           <div class="sub" id="countdownText">未运行</div>
@@ -19,8 +24,8 @@
       <div class="toolbar">
         <span id="monitorBadge" class="badge badge-idle">未运行</span>
         <button id="btnCheckNow">立即检查</button>
-        <button id="btnStart" class="btn-primary">开始监控</button>
-        <button id="btnStop">停止</button>
+        <button id="btnToggleMonitor" class="btn-primary">开始监控</button>
+        <button id="btnRecharge" type="button">去充值</button>
         <button id="btnOpenDir">配置目录</button>
         <button id="btnTheme" title="切换主题">🌓</button>
       </div>
@@ -102,13 +107,13 @@
             <label for="setThreshold">全局告警阈值（元）</label>
             <input id="setThreshold" type="number" step="0.5">
           </div>
-          <div class="field">
+          <div class="field field-full">
             <label for="setRepeat">重复提醒间隔（小时）</label>
             <input id="setRepeat" type="number" min="0" step="1">
           </div>
-          <div class="field">
-            <label for="setTags">全局渠道标签（逗号分隔）</label>
-            <input id="setTags" type="text" placeholder="留空表示全部启用渠道">
+          <div class="field field-full">
+            <label>全局通知渠道（不选默认使用全部启用渠道）</label>
+            <div id="setTagsPicker" class="tag-picker" role="group" aria-label="全局通知渠道"></div>
           </div>
         </div>
       </section>
@@ -121,9 +126,19 @@
           </div>
           <div id="schedDetail" class="muted">注册后即使退出托盘程序，系统也会按检查间隔自动静默查询。</div>
         </div>
-        <div class="field">
-          <label for="setScheduleInterval">定时任务检查间隔（分钟，1-1439）</label>
-          <input id="setScheduleInterval" type="number" min="1" max="1439" step="1">
+        <div class="form-grid">
+          <div class="field">
+            <label for="setScheduleInterval" id="schedIntervalLabel">定时任务检查间隔（1-1439）</label>
+            <input id="setScheduleInterval" type="number" min="1" max="1439" step="1">
+          </div>
+          <div class="field">
+            <label for="setScheduleUnit">调度单位（仅存在单一任务）</label>
+            <select id="setScheduleUnit">
+              <option value="minute">按分钟（1-1439）</option>
+              <option value="hour">按小时（1-23）</option>
+              <option value="day">按天（1-365）</option>
+            </select>
+          </div>
         </div>
         <div id="schedCmd" class="sched-cmd" style="display:none"></div>
         <div class="toolbar">

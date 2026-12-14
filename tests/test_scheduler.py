@@ -86,12 +86,40 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(checked_users, ["u_enabled"])
 
+    def test_windows_enable_hourly_and_daily_overwrite_same_task(self):
+        create_res = subprocess.CompletedProcess(args=[], returncode=0, stdout="SUCCESS", stderr="")
+        query_res = subprocess.CompletedProcess(
+            args=[],
+            returncode=0,
+            stdout="TaskName: \\uestc-energy-monitor\nNext Run Time: 2026/12/14 19:00:00\n",
+            stderr="",
+        )
+        with patch("uestc_energy.runtime.scheduler.subprocess.run", side_effect=[create_res, query_res]) as mock_run:
+            info = scheduler._win_enable(6, "hour")
+        self.assertTrue(info["enabled"])
+        self.assertEqual(info["unit"], "hour")
+        self.assertEqual(info["interval"], 6)
+        create_cmd = mock_run.call_args_list[0].args[0]
+        self.assertEqual(create_cmd[:6], ["schtasks", "/Create", "/SC", "HOURLY", "/MO", "6"])
+        self.assertIn("/F", create_cmd)
+        self.assertIn(scheduler.TASK_NAME, create_cmd)
+
+        with patch("uestc_energy.runtime.scheduler.subprocess.run", side_effect=[create_res, query_res]) as mock_run:
+            info = scheduler._win_enable(2, "day")
+        self.assertEqual(info["unit"], "day")
+        self.assertEqual(info["interval"], 2)
+        create_cmd = mock_run.call_args_list[0].args[0]
+        self.assertEqual(create_cmd[:6], ["schtasks", "/Create", "/SC", "DAILY", "/MO", "2"])
+        self.assertIn("/F", create_cmd)
+        self.assertIn(scheduler.TASK_NAME, create_cmd)
+
     def test_cli_schedule_enable_uses_schedule_interval(self):
         from uestc_energy.runtime import cli
 
         cfg = {
             "intervalMinutes": 15,
-            "scheduleIntervalMinutes": 60,
+            "scheduleUnit": "hour",
+            "scheduleInterval": 4,
             "users": [],
             "channels": [],
         }
@@ -99,7 +127,7 @@ class SchedulerTests(unittest.TestCase):
             rc = cli._handle_schedule(cfg, ["enable"])
 
         self.assertEqual(rc, 0)
-        mock_enable.assert_called_once_with(60)
+        mock_enable.assert_called_once_with(4, unit="hour")
 
 
 if __name__ == "__main__":

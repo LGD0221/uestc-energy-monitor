@@ -12,10 +12,10 @@ def _create_icon_image():
     size = 64
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
-    # 圆角蓝底 + 白色闪电
-    draw.rounded_rectangle((4, 4, size - 4, size - 4), radius=14, fill=(37, 99, 235, 255))
+    # 圆角成电蓝底 (#00379B) + 成电橙闪电 (#F08300)
+    draw.rounded_rectangle((4, 4, size - 4, size - 4), radius=14, fill=(0, 55, 155, 255))
     bolt = [(36, 12), (18, 35), (31, 35), (27, 52), (46, 28), (33, 28)]
-    draw.polygon(bolt, fill=(255, 255, 255, 255))
+    draw.polygon(bolt, fill=(240, 131, 0, 255))
     return img
 
 

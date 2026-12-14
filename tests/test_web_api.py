@@ -106,7 +106,7 @@ class WebApiTests(unittest.TestCase):
 
     def test_settings_auto_syncs_enabled_scheduler_only_on_schedule_interval_change(self):
         enabled_status = {"supported": True, "enabled": True, "detail": "已注册"}
-        updated_status = {"supported": True, "enabled": True, "detail": "每 90 分钟"}
+        updated_status = {"supported": True, "enabled": True, "detail": "每 4 小时"}
         with (
             patch("uestc_energy.web.server.scheduler.get_status", return_value=enabled_status) as mock_status,
             patch("uestc_energy.web.server.scheduler.enable", return_value=updated_status) as mock_enable,
@@ -114,35 +114,40 @@ class WebApiTests(unittest.TestCase):
             # 仅修改应用内监控间隔，不应触发定时任务重注册
             status, data = self._req("/api/settings", method="PUT", body={
                 "intervalMinutes": 15,
-                "scheduleIntervalMinutes": 30,
+                "scheduleUnit": "minute",
+                "scheduleInterval": 30,
                 "thresholdYuan": 10,
                 "repeatNotifyHours": 12,
                 "channelTags": "",
             })
             self.assertEqual(status, 200)
             self.assertEqual(data["config"]["intervalMinutes"], 15.0)
-            self.assertEqual(data["config"]["scheduleIntervalMinutes"], 30)
+            self.assertEqual(data["config"]["scheduleUnit"], "minute")
+            self.assertEqual(data["config"]["scheduleInterval"], 30)
             mock_enable.assert_not_called()
 
-            # 修改定时任务间隔，应自动重新注册定时任务
+            # 修改定时任务单位与间隔，应自动覆盖重新注册同一任务
             status, data = self._req("/api/settings", method="PUT", body={
                 "intervalMinutes": 15,
-                "scheduleIntervalMinutes": 90,
+                "scheduleUnit": "hour",
+                "scheduleInterval": 4,
                 "thresholdYuan": 10,
                 "repeatNotifyHours": 12,
                 "channelTags": "",
             })
             self.assertEqual(status, 200)
-            self.assertEqual(data["config"]["scheduleIntervalMinutes"], 90)
+            self.assertEqual(data["config"]["scheduleUnit"], "hour")
+            self.assertEqual(data["config"]["scheduleInterval"], 4)
             self.assertEqual(data["scheduler"], updated_status)
             mock_status.assert_called_once()
-            mock_enable.assert_called_once_with(90)
+            mock_enable.assert_called_once_with(4, unit="hour")
 
     def test_config_reloaded_from_disk_before_modification(self):
         # 先写入初始配置到磁盘
         self._req("/api/settings", method="PUT", body={
             "intervalMinutes": 20,
-            "scheduleIntervalMinutes": 40,
+            "scheduleUnit": "minute",
+            "scheduleInterval": 40,
             "thresholdYuan": 10,
             "repeatNotifyHours": 12,
             "channelTags": "",
@@ -155,7 +160,8 @@ class WebApiTests(unittest.TestCase):
         # 通过 Web API 修改设置，修改前应先重新读取磁盘，保留外部新增的用户
         status, data = self._req("/api/settings", method="PUT", body={
             "intervalMinutes": 25,
-            "scheduleIntervalMinutes": 40,
+            "scheduleUnit": "minute",
+            "scheduleInterval": 40,
             "thresholdYuan": 15,
             "repeatNotifyHours": 12,
             "channelTags": "",
@@ -168,15 +174,18 @@ class WebApiTests(unittest.TestCase):
     def test_enable_scheduler_saves_schedule_interval(self):
         with patch(
             "uestc_energy.web.server.scheduler.enable",
-            return_value={"supported": True, "enabled": True, "detail": "每 45 分钟"},
+            return_value={"supported": True, "enabled": True, "detail": "每 2 天"},
         ) as mock_enable:
             status, data = self._req("/api/scheduler/enable", method="POST", body={
-                "scheduleIntervalMinutes": 45,
+                "scheduleUnit": "day",
+                "scheduleInterval": 2,
             })
         self.assertEqual(status, 200)
         self.assertTrue(data["enabled"])
-        mock_enable.assert_called_once_with(45)
-        self.assertEqual(self.runtime.get_cfg()["scheduleIntervalMinutes"], 45)
+        mock_enable.assert_called_once_with(2, unit="day")
+        cfg = self.runtime.get_cfg()
+        self.assertEqual(cfg["scheduleUnit"], "day")
+        self.assertEqual(cfg["scheduleInterval"], 2)
 
     def test_static_assets_and_history_endpoints(self):
         with request.urlopen(self.base + "/static/styles.css", timeout=5) as resp:

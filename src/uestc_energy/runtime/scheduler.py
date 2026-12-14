@@ -12,6 +12,24 @@ from ..storage import config
 
 TASK_NAME = "uestc-energy-monitor"
 
+# unit -> (schtasks /SC value, min, max, zh label)
+SCHEDULE_SPECS: dict[str, tuple[str, int, int, str]] = {
+    "minute": ("MINUTE", 1, 1439, "分钟"),
+    "hour": ("HOURLY", 1, 23, "小时"),
+    "day": ("DAILY", 1, 365, "天"),
+}
+
+
+def normalize_schedule(interval: float | int | None = 30, unit: str | None = "minute") -> tuple[int, str]:
+    """规范化定时任务调度单位与间隔，确保符合 Windows schtasks 范围限制。"""
+    norm_unit = str(unit or "minute").strip().lower()
+    if norm_unit not in SCHEDULE_SPECS:
+        raise ValueError(f"不支持的定时任务调度单位：{unit}（仅支持 minute / hour / day）")
+    _, min_val, max_val, _ = SCHEDULE_SPECS[norm_unit]
+    raw = 30 if interval in (None, "") else interval
+    val = max(min_val, min(max_val, int(round(float(raw)))))
+    return val, norm_unit
+
 
 def _win_creationflags() -> int:
     return getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
@@ -85,11 +103,13 @@ def _win_status() -> dict[str, Any]:
     }
 
 
-def _win_enable(interval_minutes: int) -> dict[str, Any]:
-    mins = max(1, min(1439, int(round(interval_minutes))))
+def _win_enable(interval: int, unit: str = "minute") -> dict[str, Any]:
+    val, norm_unit = normalize_schedule(interval, unit)
+    sc, _, _, label = SCHEDULE_SPECS[norm_unit]
     tr = _format_win_tr(build_check_command())
+    # 固定 TASK_NAME + /F 覆盖注册，保证系统内同时仅存在一个本应用计划任务
     proc = subprocess.run(
-        ["schtasks", "/Create", "/SC", "MINUTE", "/MO", str(mins), "/TN", TASK_NAME, "/TR", tr, "/F"],
+        ["schtasks", "/Create", "/SC", sc, "/MO", str(val), "/TN", TASK_NAME, "/TR", tr, "/F"],
         capture_output=True,
         creationflags=_win_creationflags(),
     )
@@ -97,7 +117,9 @@ def _win_enable(interval_minutes: int) -> dict[str, Any]:
         err = (_decode(proc.stderr) or _decode(proc.stdout) or "注册失败").strip()
         raise RuntimeError(f"注册 Windows 定时任务失败：{err}")
     status = _win_status()
-    status["detail"] = f"已注册 Windows 计划任务（每 {mins} 分钟执行一次）"
+    status["detail"] = f"已注册 Windows 计划任务（每 {val} {label}执行一次）"
+    status["unit"] = norm_unit
+    status["interval"] = val
     return status
 
 
@@ -137,11 +159,11 @@ def get_status() -> dict[str, Any]:
         }
 
 
-def enable(interval_minutes: float | int = 30) -> dict[str, Any]:
+def enable(interval: float | int = 30, unit: str = "minute") -> dict[str, Any]:
     if sys.platform != "win32":
         raise RuntimeError("系统定时任务仅支持 Windows 平台")
-    mins = max(1, int(round(float(interval_minutes or 30))))
-    return _win_enable(mins)
+    val, norm_unit = normalize_schedule(interval, unit)
+    return _win_enable(val, norm_unit)
 
 
 def disable() -> dict[str, Any]:

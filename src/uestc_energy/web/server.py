@@ -222,13 +222,14 @@ class AppRuntime:
         return filename, csv_text
 
     # ---------- 设置 ----------
-    def _sync_scheduler_if_enabled(self, interval_minutes: int) -> dict[str, Any] | None:
+    def _sync_scheduler_if_enabled(self, interval: int, unit: str = "minute") -> dict[str, Any] | None:
         status = scheduler.get_status()
         if not (status.get("supported") and status.get("enabled")):
             return None
         try:
-            updated = scheduler.enable(interval_minutes)
-            self.log(f"已自动同步系统定时任务间隔（每 {interval_minutes} 分钟执行一次）")
+            updated = scheduler.enable(interval, unit=unit)
+            _, _, _, label = scheduler.SCHEDULE_SPECS[unit]
+            self.log(f"已自动同步系统定时任务（每 {interval} {label}执行一次）")
             self.event_hub.publish("scheduler", updated)
             return updated
         except Exception as exc:
@@ -244,23 +245,34 @@ class AppRuntime:
             interval = max(1.0, float(payload.get("intervalMinutes", 30)))
             threshold = float(payload.get("thresholdYuan", 10))
             repeat_hours = max(0.0, float(payload.get("repeatNotifyHours", 12)))
-            raw_sched = payload.get("scheduleIntervalMinutes")
-            schedule_interval = (
-                max(1, min(1439, int(round(float(raw_sched)))))
-                if raw_sched not in (None, "")
-                else None
-            )
+            raw_sched_unit = payload.get("scheduleUnit")
+            raw_sched_interval = payload.get("scheduleInterval")
+            if raw_sched_interval in (None, ""):
+                raw_sched_interval = payload.get("scheduleIntervalMinutes")
+            has_sched_update = raw_sched_unit not in (None, "") or raw_sched_interval not in (None, "")
         except (TypeError, ValueError) as exc:
             raise ValueError("间隔、阈值与重复提醒间隔必须是数字") from exc
         tags = split_tags(payload.get("channelTags"))
         with self._cfg_lock:
             self._reload_cfg_locked()
-            prev_sched = int(
-                round(float(self._cfg.get("scheduleIntervalMinutes") or self._cfg.get("intervalMinutes") or 30))
+            prev_unit = str(self._cfg.get("scheduleUnit") or "minute").strip().lower()
+            if prev_unit not in scheduler.SCHEDULE_SPECS:
+                prev_unit = "minute"
+            prev_interval = int(
+                round(float(self._cfg.get("scheduleInterval") or self._cfg.get("intervalMinutes") or 30))
             )
-            effective_sched = prev_sched if schedule_interval is None else schedule_interval
+            if has_sched_update:
+                target_unit = raw_sched_unit if raw_sched_unit not in (None, "") else prev_unit
+                target_interval = raw_sched_interval if raw_sched_interval not in (None, "") else prev_interval
+                try:
+                    effective_interval, effective_unit = scheduler.normalize_schedule(target_interval, target_unit)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(str(exc)) from exc
+            else:
+                effective_interval, effective_unit = prev_interval, prev_unit
             self._cfg["intervalMinutes"] = interval
-            self._cfg["scheduleIntervalMinutes"] = effective_sched
+            self._cfg["scheduleUnit"] = effective_unit
+            self._cfg["scheduleInterval"] = effective_interval
             self._cfg["thresholdYuan"] = threshold
             self._cfg["repeatNotifyHours"] = repeat_hours
             self._cfg["channelTags"] = tags
@@ -270,8 +282,8 @@ class AppRuntime:
         self.event_hub.publish("config", masked)
 
         synced_scheduler = None
-        if schedule_interval is not None and effective_sched != prev_sched:
-            synced_scheduler = self._sync_scheduler_if_enabled(effective_sched)
+        if has_sched_update and (effective_interval != prev_interval or effective_unit != prev_unit):
+            synced_scheduler = self._sync_scheduler_if_enabled(effective_interval, effective_unit)
         return masked, synced_scheduler
 
     # ---------- 用户 ----------
@@ -459,10 +471,14 @@ class AppRuntime:
             else:
                 updated["smtpHost"] = str(payload.get("smtpHost") or existing.get("smtpHost") or "smtp.qq.com").strip()
                 updated["smtpPort"] = int(payload.get("smtpPort") or existing.get("smtpPort") or 465)
-                updated["username"] = str(payload.get("username") or "").strip()
+                updated["username"] = str(
+                    payload["username"] if "username" in payload else (existing.get("username") or "")
+                ).strip()
                 new_auth = str(payload.get("authCode") or "").strip()
                 updated["authCode"] = new_auth if new_auth else str(existing.get("authCode") or "")
-                updated["to"] = str(payload.get("to") or "").strip()
+                updated["to"] = str(
+                    payload["to"] if "to" in payload else (existing.get("to") or "")
+                ).strip()
             channels[index] = updated
             config.save(self._cfg)
             masked = config.mask_config(self._cfg)
@@ -548,25 +564,31 @@ class AppRuntime:
         return info
 
     # ---------- 系统定时任务 ----------
-    def enable_scheduler(self, interval_minutes: int | float | None = None) -> dict[str, Any]:
-        if interval_minutes not in (None, ""):
+    def enable_scheduler(
+        self,
+        interval: int | float | None = None,
+        unit: str | None = None,
+    ) -> dict[str, Any]:
+        has_override = interval not in (None, "") or unit not in (None, "")
+        with self._cfg_lock:
+            self._reload_cfg_locked()
+            cur_unit = str(self._cfg.get("scheduleUnit") or "minute")
+            cur_interval = self._cfg.get("scheduleInterval") or self._cfg.get("intervalMinutes") or 30
+            target_unit = unit if unit not in (None, "") else cur_unit
+            target_interval = interval if interval not in (None, "") else cur_interval
             try:
-                interval = max(1, min(1439, int(round(float(interval_minutes)))))
+                norm_interval, norm_unit = scheduler.normalize_schedule(target_interval, target_unit)
             except (TypeError, ValueError) as exc:
-                raise ValueError("定时任务检查间隔必须是数字") from exc
-            with self._cfg_lock:
-                self._reload_cfg_locked()
-                self._cfg["scheduleIntervalMinutes"] = interval
+                raise ValueError(f"定时任务调度配置无效：{exc}") from exc
+            masked = None
+            if has_override:
+                self._cfg["scheduleUnit"] = norm_unit
+                self._cfg["scheduleInterval"] = norm_interval
                 config.save(self._cfg)
                 masked = config.mask_config(self._cfg)
+        if masked is not None:
             self.event_hub.publish("config", masked)
-        else:
-            cfg = self.get_cfg()
-            interval = max(
-                1,
-                min(1439, int(round(float(cfg.get("scheduleIntervalMinutes") or cfg.get("intervalMinutes") or 30)))),
-            )
-        status = scheduler.enable(interval)
+        status = scheduler.enable(norm_interval, unit=norm_unit)
         self.log(status.get("detail") or "已注册系统定时任务")
         self.event_hub.publish("scheduler", status)
         return status
@@ -832,7 +854,10 @@ class WebServer:
                     elif method == "POST" and path == "/api/monitor/stop":
                         self._send_json(rt.stop_monitor())
                     elif method == "POST" and path == "/api/scheduler/enable":
-                        self._send_json(rt.enable_scheduler(body.get("scheduleIntervalMinutes")))
+                        raw_interval = body.get("scheduleInterval")
+                        if raw_interval in (None, ""):
+                            raw_interval = body.get("scheduleIntervalMinutes")
+                        self._send_json(rt.enable_scheduler(raw_interval, body.get("scheduleUnit")))
                     elif method == "POST" and path == "/api/scheduler/disable":
                         self._send_json(rt.disable_scheduler())
                     elif method == "POST" and path == "/api/logs/clear":
