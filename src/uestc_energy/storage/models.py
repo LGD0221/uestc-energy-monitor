@@ -115,7 +115,6 @@ class AppConfig:
     channel_tags: list[str] = field(default_factory=list)
     channels: list[ChannelConfig] = field(default_factory=list)
     users: list[UserConfig] = field(default_factory=list)
-    log_lines: int = 500
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> AppConfig:
@@ -126,7 +125,6 @@ class AppConfig:
             channel_tags=split_tags(raw.get("channelTags")),
             channels=[ChannelConfig.from_dict(ch) for ch in raw.get("channels") or [] if isinstance(ch, dict)],
             users=[UserConfig.from_dict(u) for u in raw.get("users") or [] if isinstance(u, dict)],
-            log_lines=max(50, int(raw.get("logLines") or 500)),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -137,7 +135,6 @@ class AppConfig:
             "channelTags": list(self.channel_tags),
             "channels": [ch.to_dict() for ch in self.channels],
             "users": [u.to_dict() for u in self.users],
-            "logLines": self.log_lines,
         }
 
 

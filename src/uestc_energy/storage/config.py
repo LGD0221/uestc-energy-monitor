@@ -35,7 +35,6 @@ DEFAULT: dict[str, Any] = {
         },
     ],
     "users": [],
-    "logLines": 500,
 }
 
 SECRET_FIELDS = {
@@ -213,7 +212,6 @@ def mask_config(cfg: dict[str, Any]) -> dict[str, Any]:
         "thresholdYuan": normalized["thresholdYuan"],
         "repeatNotifyHours": normalized["repeatNotifyHours"],
         "channelTags": normalized["channelTags"],
-        "logLines": normalized["logLines"],
         "users": users,
         "channels": channels,
     }

@@ -55,7 +55,10 @@ def check_user(
     """查一个用户并（必要时）推送。返回 {ok, balance, kwh, error, notified}。"""
     username = str(user.get("username") or "").strip()
     state_dict, lock = _state_ctx(state)
-    threshold = float(user.get("thresholdYuan") or cfg.get("thresholdYuan") or 0)
+    threshold_raw = user.get("thresholdYuan")
+    if threshold_raw is None:
+        threshold_raw = cfg.get("thresholdYuan")
+    threshold = float(0 if threshold_raw is None else threshold_raw)
     client = Client(user, state_dict, log)
 
     try:
@@ -117,7 +120,8 @@ def check_user(
             state_dict["users"][username]["alertedAt"] = 0
         return {"ok": True, "balance": result["balance"], "kwh": result["kwh"], "notified": 0}
 
-    repeat_window = float(cfg.get("repeatNotifyHours") or 12) * 3600
+    repeat_hours = cfg.get("repeatNotifyHours")
+    repeat_window = float(12 if repeat_hours is None else repeat_hours) * 3600
     if prev_alerted and now - prev_alerted < repeat_window:
         log(f"[{username}] 仍在告警窗口内，本轮不重复推送")
         return {"ok": True, "balance": result["balance"], "kwh": result["kwh"], "notified": 0}

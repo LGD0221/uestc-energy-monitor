@@ -69,6 +69,28 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(res["notified"], 0)
         self.assertEqual(store.snapshot()["users"]["20230001"]["alertedAt"], 0)
 
+    def test_zero_threshold_and_zero_repeat_hours_are_respected(self):
+        cfg = self._base_cfg()
+        cfg["repeatNotifyHours"] = 0
+        cfg["users"][0]["thresholdYuan"] = 0
+        store = config.StateStore(initial={})
+
+        with patch("uestc_energy.runtime.monitor.Client.balance", return_value={"balance": 5.0, "kwh": 9.0, "room": "A-1", "meter": "M1"}), \
+             patch("uestc_energy.runtime.monitor.notify.send", return_value=(True, "ok")) as mock_send:
+            res = monitor.check_user(cfg, store, cfg["users"][0], lambda _: None)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["notified"], 0)
+            self.assertEqual(mock_send.call_count, 0)
+
+        cfg["users"][0]["thresholdYuan"] = 10.0
+        with patch("uestc_energy.runtime.monitor.Client.balance", return_value={"balance": 5.0, "kwh": 9.0, "room": "A-1", "meter": "M1"}), \
+             patch("uestc_energy.runtime.monitor.notify.send", return_value=(True, "ok")) as mock_send:
+            res1 = monitor.check_user(cfg, store, cfg["users"][0], lambda _: None)
+            res2 = monitor.check_user(cfg, store, cfg["users"][0], lambda _: None)
+            self.assertEqual(res1["notified"], 2)
+            self.assertEqual(res2["notified"], 2)
+            self.assertEqual(mock_send.call_count, 4)
+
 
 if __name__ == "__main__":
     unittest.main()
