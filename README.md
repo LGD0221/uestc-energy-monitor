@@ -14,25 +14,25 @@
 - **本地 Web 控制面板 + 系统托盘**
   - 单页卡片式本地面板，基于 `ThreadingHTTPServer` + SSE 实时推送状态、倒计时与运行日志，支持亮/暗色主题切换（`🌓`）。
   - 托盘菜单支持 `打开控制面板`、`立即检查`、`开始监控` / `停止监控`、`打开配置目录`、`退出`；无桌面环境时自动降级为纯 Web 模式。
-- **双路径登录与图形验证码 / 二次认证支持**
-  - **浏览器登录（推荐）**：通过本地 CDP 调试端口拉起本机 Edge / Chrome / Chromium，在弹出窗口中手动完成登录、图形验证码或二次认证，自动捕获 `*.uestc.edu.cn` 会话 Cookie 与浏览器指纹（`MULTIFACTOR_BROWSER_FINGERPRINT`）。
-  - **面板内置二次认证**：使用学号密码登录若触发短信/邮箱验证，可直接点击用户行的 **「短信认证」**，在弹窗内发送短信或邮件验证码并勾选「信任此设备」。
+- **浏览器登录 + 纯 Cookie 静默续期 + 过期推送提醒**
+  - **免存密码**：无需在本地填写或保存统一身份认证密码，通过本地 CDP 调试端口拉起本机 Edge / Chrome / Chromium，在弹出窗口中手动完成登录、图形验证码或二次认证，自动捕获 `*.uestc.edu.cn` 会话 Cookie 并加密存储。
+  - **静默续期与过期告警**：门户 Cookie 过期但 CAS 会话仍有效时自动纯 Cookie 静默续期；若会话彻底过期，则在面板标记「登录已过期」并通过已配置通知渠道推送提醒（遵循重复提醒间隔，避免刷屏）。
 - **电费趋势图与耗电估算**
   - 每次查询自动落库至 `data/history.db`（SQLite WAL 模式），提供 `24h` / `7天` / `30天` / `全部` 视图与「余额（元）/ 电量（度）」双模式切换。
   - 自动识别并剔除充值跳变，展示带阈值虚线与充值绿点标记的趋势折线图、近 14 日每日消耗柱状图，估算近 7 日日均耗电、预计可用天数与预计触发告警天数，并支持导出 UTF-8 BOM CSV。
 - **双模式定时监控**
   - **托盘常驻模式**：按间隔在后台持续倒计时轮询。
-  - **零常驻模式（系统定时任务）**：一键注册/取消系统级任务（Windows `schtasks` / Linux `crontab` / macOS `launchd`），关闭程序后依然按间隔静默查询与推送。
+  - **零常驻模式（系统定时任务）**：一键注册/取消 Windows 计划任务（`schtasks`），关闭程序后依然按间隔静默查询与推送。
 - **多渠道告警与本地安全存储**
   - 内置 **Server酱**（自动适配 `SCT...` 与 `sctp...t` 接口）与 **通用 SMTP 邮件**（默认附带 QQ 邮箱模板，支持 SSL/STARTTLS 与逗号分隔多收件人）。
-  - 密码、SendKey、SMTP 授权码及会话 Cookie 在 Windows 下通过 DPAPI 加密并收紧文件 ACL，其他平台收紧文件权限至 `0600`。
+  - SendKey、SMTP 授权码及会话 Cookie 通过 Windows DPAPI 加密并收紧文件 ACL。
   - 本地 Web 服务仅监听 `127.0.0.1`，启用 `Host` 校验（`127.0.0.1` / `localhost`）与随机会话令牌（`X-Session-Token` / `?token=`），接口返回的敏感字段全程脱敏。
 
 ---
 
 ## 工作原理
 
-1. **建立与复用会话**：通过「浏览器登录」或学号密码直连统一身份认证（CAS）获取门户会话 `cookie_vjuid_portal_login`，加密缓存在 `data/state.json`，后续查询直接复用，无需每次重新登录。
+1. **建立与复用会话**：通过「浏览器登录」捕获 `*.uestc.edu.cn` 会话 Cookie（含 `cookie_vjuid_portal_login` 与 CAS 会话）并加密缓存在 `data/state.json`；门户会话失效时优先用已有 CAS Cookie 静默续期，彻底过期时通过已配置渠道推送过期提醒。
 2. **查询并落库**：请求 `https://online.uestc.edu.cn/site/bedroom`，读取剩余金额 `syje`、剩余电量 `sydl`、房间号与电表号（兼容签名代理降级响应与门户短时数据缺失自动退避重试），更新 `data/state.json` 并写入 `data/history.db`。
 3. **阈值判断与冷却告警**：余额低于阈值且距离上次告警已超过重复提醒间隔时，向匹配的启用渠道发送告警；余额恢复至阈值以上时自动重置冷却状态。
 
@@ -42,21 +42,14 @@
 
 ### 1. 下载与启动
 
-- **Windows / Linux（推荐下载 Release 预编译包）**：前往 [Releases](https://github.com/LGD0221/uestc-energy-monitor/releases) 下载对应产物，放入一个独立文件夹中运行：
-  - Windows 单文件：`uestc-energy-windows.exe`
-  - Windows 目录版：`uestc-energy-windows-onedir.zip`（解压后运行 `uestc-energy.exe`，不易触发杀软误报）
-  - Linux 单文件：`uestc-energy-linux`（添加执行权限 `chmod +x` 后运行）
-  - Linux 目录版：`uestc-energy-linux-onedir.zip`（解压后运行 `uestc-energy`）
-- **macOS**：暂未提供预编译安装包，请参考下方 [从源码运行与打包](#从源码运行与打包) 启动（同样支持 Web 面板与 `launchd` 定时任务）。
+- **仅支持 Windows 平台（推荐下载 Release 便携版）**：前往 [Releases](https://github.com/LGD0221/uestc-energy-monitor/releases) 下载 `uestc-energy-windows-portable.zip`，解压到任意独立文件夹后双击运行 `uestc-energy.exe`（内嵌官方 Embeddable Python 运行时，无需本地安装 Python，几乎不触发杀软误报）。
 
 双击（或无参数启动）后，程序会驻留系统托盘并在默认浏览器自动打开本地 Web 面板；同时在程序同级目录创建 `config.json` 与 `data/`。
 
 ### 2. 添加用户并完成首次登录
 
-1. 在 **「用户列表」** 卡片点击 **「+ 添加用户」**，填写备注名、学号与统一身份认证密码后保存。
-   - **建议填写密码**：即使后续主要使用「浏览器登录」，保留密码也能在会话 Cookie 过期时优先尝试静默自动重登；密码亦可留空，留空时若会话过期再点击一次「浏览器登录」即可。
-2. 点击该用户操作列的 **「浏览器登录」**，在弹出的 Edge / Chrome 窗口中手动完成登录、图形验证码或短信/邮件验证；进入「云中成电」后窗口自动关闭，程序会自动保存会话与浏览器指纹并立即查询一次电费。
-   - 若账号未触发图形验证码、仅需短信/邮件二次认证，也可直接点击用户行的 **「短信认证」**，在弹窗内发送验证码并勾选「信任此设备」。
+1. 在 **「用户列表」** 卡片点击 **「+ 添加用户」**，填写备注名与学号后保存（无需填写统一身份认证密码）。
+2. 点击该用户操作列的 **「浏览器登录」**，在弹出的 Edge / Chrome 窗口中手动完成登录、图形验证码或二次认证；进入「云中成电」后窗口自动关闭，程序会自动保存会话 Cookie 并立即查询一次电费。
 
 ### 3. 配置通知渠道
 
@@ -77,28 +70,26 @@
 
 ### 打不开 / 双击没反应怎么办
 
-单文件可执行程序在启动时需要先将内置 Python 运行时解压到临时目录，Windows Defender 或第三方杀毒软件偶尔会拦截该步骤，表现为双击无反应或窗口闪退。
-
-1. **改用目录版**：下载并解压 Release 中的 `uestc-energy-windows-onedir.zip` 或 `uestc-energy-linux-onedir.zip`，直接运行目录内的 `uestc-energy.exe` / `uestc-energy`。
+1. **检查解压完整性**：请先将 `uestc-energy-windows-portable.zip` 完整解压到独立文件夹（勿在压缩包预览窗口中直接双击），确保同级目录存在 `uestc-energy.exe`、`app/` 与 `runtime/`。
 2. **排查日志**：启动异常堆栈记录在 `data/logs/startup.log`，日常运行日志记录在 `data/logs/app.log`。
 
-### 会话过期与免短信（浏览器指纹）
+### 会话过期怎么办
 
-- 通过 **「浏览器登录」** 或面板 **「短信认证（勾选信任此设备）」** 均可自动保存 `MULTIFACTOR_BROWSER_FINGERPRINT`，后续自动重登时通常无需再次短信验证。
-- 如遇特殊情况需手动提取指纹，可从浏览器 F12 → Application → Cookies → `https://idas.uestc.edu.cn` 复制 `MULTIFACTOR_BROWSER_FINGERPRINT` 的值，粘贴到用户编辑表单的「浏览器指纹」字段中。
+- 当门户会话过期但 CAS 会话仍有效时，程序会自动进行纯 Cookie 静默续期，无需人工介入。
+- 当会话彻底过期时，程序会在面板将对应用户标记为「登录已过期」，并通过已启用的通知渠道推送提醒；此时在面板点击 **「浏览器登录」**（或执行 `uestc-energy login`）重新登录一次即可恢复。
 
 ---
 
 ## 命令行
 
-源码运行（`python main.py ...` / `python -m uestc_energy ...`）与打包后的可执行文件均支持以下子命令（下例以源码运行为例；若使用目录版或单文件版，将 `python main.py` 替换为 `.\uestc-energy.exe`、`.\uestc-energy-windows.exe` 或 `./uestc-energy-linux` 即可）：
+源码运行（`python main.py ...` / `python -m uestc_energy ...`）与便携版启动器均支持以下子命令（下例以源码运行为例；便携版直接将 `python main.py` 替换为 `.\uestc-energy.exe` 即可）：
 
 ```bash
 python main.py                              # 启动系统托盘并在默认浏览器打开本地 Web 面板
 python main.py web [--port N] [--no-browser] [--dev]  # 仅启动本地 Web 面板（无托盘）
 python main.py dev [--port N] [--no-browser]          # 开发热更新模式（默认端口 18420）
 python main.py check [学号/备注...]          # 查询一次电费并记录历史/告警（系统定时任务默认调用）
-python main.py login [--browser] [学号/备注...] # 登录并保存会话（--browser 拉起浏览器过验证码）
+python main.py login [学号/备注...]          # 弹出浏览器完成登录并保存会话
 python main.py run                          # 前台持续轮询
 python main.py notify                       # 向所有已启用的通知渠道发送自检消息
 python main.py schedule [status|enable|disable]       # 查看、启用或取消系统定时任务（默认 status）
@@ -130,19 +121,13 @@ python -m compileall -q src/uestc_energy main.py
 python -m unittest discover -t . -s tests -v
 ```
 
-使用 PyInstaller 打包（产物默认位于 `dist/`，建议优先使用目录模式以降低杀软误报）：
+构建 Windows 便携版（基于官方 Embeddable Python + 极简启动器，无需 PyInstaller 或额外 C 编译器，产物位于 `dist-portable/`）：
 
 ```bash
-python -m pip install pyinstaller
-
-# 目录模式（推荐）
-python -m PyInstaller --noconfirm --onedir --console --name uestc-energy --paths src --collect-submodules uestc_energy --collect-data uestc_energy --add-data "src/uestc_energy/web/static:uestc_energy/web/static" --distpath dist-onedir --workpath build-onedir main.py
-
-# 单文件模式
-python -m PyInstaller --noconfirm --onefile --console --name uestc-energy --paths src --collect-submodules uestc_energy --collect-data uestc_energy --add-data "src/uestc_energy/web/static:uestc_energy/web/static" main.py
+python scripts/build_portable.py --zip
 ```
 
-推送 `v*` 标签后，GitHub Actions（`.github/workflows/build.yml`）会在 Windows 与 Linux 上自动完成编译检查、单元测试、双形态打包、产物冒烟测试并发布 Release。
+推送 `v*` 标签后，GitHub Actions（`.github/workflows/build.yml`）会在 Windows 上自动完成编译检查、单元测试、便携版构建、冒烟测试并发布 Release（`uestc-energy-windows-portable.zip`）。
 
 ---
 
@@ -151,7 +136,7 @@ python -m PyInstaller --noconfirm --onefile --console --name uestc-energy --path
 `config.json` 与 `data/` 均位于程序同级目录（打包版为可执行文件所在目录；源码运行为仓库根目录）。迁移机器时可整个文件夹打包拷贝（Windows 下 DPAPI 加密字段换机后需重新填写一次密码/秘钥）。
 
 - **全局配置**：`intervalMinutes`（默认 `30`，最小 `1`）、`thresholdYuan`（默认 `10.0`）、`repeatNotifyHours`（默认 `12`，设为 `0` 表示每次超阈值均告警）、`channelTags`（默认 `[]`，全局默认推送渠道标签列表）。
-- **用户项（`users[]`）**：`name`、`username`、`password`、`enabled`（默认 `true`），以及可选覆盖项 `thresholdYuan`、`channelTags`、`fingerprint`。
+- **用户项（`users[]`）**：`name`、`username`、`enabled`（默认 `true`），以及可选覆盖项 `thresholdYuan`、`channelTags`（旧配置中的 `password` / `fingerprint` 字段会被自动忽略）。
 - **渠道项（`channels[]`）**：通用字段 `tag`、`type`（`serverchan` / `email`）、`enabled`；`serverchan` 使用 `sendKey`；`email` 使用 `smtpHost`（默认 `smtp.qq.com`）、`smtpPort`（默认 `465`）、`username`、`authCode`、`to`。
 - **运行时数据（`data/`）**：包含最新余额与加密会话快照 `data/state.json`、SQLite 历史库 `data/history.db` 以及日志 `data/logs/app.log`（1 MB × 3 滚动）与 `data/logs/startup.log`。从旧版本升级时，根目录遗留的 `state.json`、`app.log`、`startup.log` 会在首次运行时自动迁移入 `data/`。
 
@@ -162,6 +147,7 @@ python -m PyInstaller --noconfirm --onefile --console --name uestc-energy --path
 ```text
 uestc-energy-monitor/
 ├── main.py                      # 程序入口（挂载 src/，支持托盘/Web 与 CLI 子命令）
+├── scripts/                     # Windows 便携版极简启动器源码与构建脚本
 ├── config.json                  # 用户配置（运行后生成于根目录）
 ├── pyproject.toml               # 项目元数据、src 包配置与 ruff 规范
 ├── requirements.txt             # 运行时依赖
@@ -173,7 +159,7 @@ uestc-energy-monitor/
 │       └── startup.log          # 启动诊断与异常日志
 ├── src/uestc_energy/
 │   ├── core/                    # CAS 登录、电费 API、会话管理、CDP 浏览器登录、通知推送
-│   ├── storage/                 # 数据模型、配置/状态读写、DPAPI/0600 保护、历史统计、日志
+│   ├── storage/                 # 数据模型、配置/状态读写、DPAPI 加密保护、历史统计、日志
 │   ├── runtime/                 # 轮询告警、系统定时任务、系统托盘、热重载、CLI/App 入口
 │   └── web/                     # 本地 REST/SSE 服务与 static/ 前端资源
 └── tests/                       # 单元测试套件
@@ -184,7 +170,7 @@ uestc-energy-monitor/
 ## 已知限制
 
 - 若学校调整统一身份认证页面或「云中成电」电费接口字段，需同步更新 `src/uestc_energy/core/auth.py` 与 `api.py`。
-- 会话 Cookie 存在有效期；若触发图形验证码且未保留密码，或指纹失效，需在面板点击 **「浏览器登录」** 或 **「短信认证」** 重新续期。
+- 会话 Cookie 存在有效期；当纯 Cookie 静默续期无法恢复时，程序会通过已配置通知渠道推送过期提醒，需在面板点击 **「浏览器登录」** 重新续期。
 - 门户住宿信息偶尔出现短时缺失，单次查询会自动指数退避重试 90 秒；若官网首页同样不显示电费卡片，需等待学校服务恢复。
 - 本工具仅提供电费查询、耗电估算与告警通知，不涉及任何充值操作。
 
@@ -194,7 +180,7 @@ uestc-energy-monitor/
 
 ## 致谢（Credits）
 
-本项目的核心统一身份认证链路、电费接口兼容逻辑、双渠道告警及 DPAPI 本地安全存储均源自 [@richard297779](https://github.com/richard297779) 创建并维护的 [richard297779/UESTC-Energyfy](https://github.com/richard297779/UESTC-Energyfy)（`v0.1.0` – `v0.1.4`）。在此基础上，`v0.2.0` 完成了 `src/` 包结构重构，并新增本地 Web 控制面板、系统托盘、CDP 浏览器登录、SQLite 历史趋势分析与跨平台系统定时任务。
+本项目的核心统一身份认证链路、电费接口兼容逻辑、双渠道告警及 DPAPI 本地安全存储均源自 [@richard297779](https://github.com/richard297779) 创建并维护的 [richard297779/UESTC-Energyfy](https://github.com/richard297779/UESTC-Energyfy)（`v0.1.0` – `v0.1.4`）。在此基础上，`v0.2.0` 完成了 `src/` 包结构重构，并新增本地 Web 控制面板、系统托盘、CDP 浏览器登录、SQLite 历史趋势分析与 Windows 系统定时任务。
 
 ## 许可证
 

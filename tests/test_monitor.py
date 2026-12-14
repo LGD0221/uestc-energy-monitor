@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from uestc_energy.core.client import UserNeedsMFA
+from uestc_energy.core.client import LoginRequired
 from uestc_energy.runtime import monitor
 from uestc_energy.storage import config
 
@@ -17,7 +17,7 @@ class MonitorTests(unittest.TestCase):
                 {"tag": "em", "type": "email", "username": "a@qq.com", "authCode": "x", "enabled": True},
             ],
             "users": [
-                {"name": "宿舍A", "username": "20230001", "password": "pwd", "enabled": True},
+                {"name": "宿舍A", "username": "20230001", "enabled": True},
             ],
         }
 
@@ -45,18 +45,40 @@ class MonitorTests(unittest.TestCase):
         picked = monitor.pick_channels(cfg, cfg["users"][0])
         self.assertEqual([ch["tag"] for ch in picked], ["sc"])
 
-    def test_mfa_required_sets_state_flag(self):
+    def test_login_required_sets_expired_flag_and_notifies_with_cooldown(self):
         cfg = self._base_cfg()
         store = config.StateStore(initial={})
         logs = []
 
-        with patch("uestc_energy.runtime.monitor.Client.balance", side_effect=UserNeedsMFA({"reAuthType": "3"})):
-            res = monitor.check_user(cfg, store, cfg["users"][0], logs.append)
+        with patch("uestc_energy.runtime.monitor.Client.balance", side_effect=LoginRequired("登录会话已过期，请重新浏览器登录")), \
+             patch("uestc_energy.runtime.monitor.notify.send", return_value=(True, "ok")) as mock_send:
+            res1 = monitor.check_user(cfg, store, cfg["users"][0], logs.append)
+            self.assertFalse(res1["ok"])
+            self.assertTrue(res1["sessionExpired"])
+            self.assertEqual(res1["notified"], 2)
+            self.assertEqual(mock_send.call_count, 2)
+            title = mock_send.call_args_list[0].args[1]
+            self.assertIn("登录会话已过期", title)
 
-        self.assertFalse(res["ok"])
-        snap = store.snapshot()
-        self.assertTrue(snap["users"]["20230001"]["needsMfa"])
-        self.assertIn("二次认证", snap["users"]["20230001"]["error"])
+            snap = store.snapshot()
+            self.assertTrue(snap["users"]["20230001"]["sessionExpired"])
+            self.assertGreater(snap["users"]["20230001"]["expiredAlertedAt"], 0)
+            self.assertIn("过期", snap["users"]["20230001"]["error"])
+
+            # 冷却窗口内不重复推送过期提醒
+            res2 = monitor.check_user(cfg, store, cfg["users"][0], logs.append)
+            self.assertFalse(res2["ok"])
+            self.assertEqual(res2["notified"], 0)
+            self.assertEqual(mock_send.call_count, 2)
+
+        # 重新登录并查询成功后应重置 sessionExpired 和 expiredAlertedAt
+        with patch("uestc_energy.runtime.monitor.Client.balance", return_value={"balance": 25.0, "kwh": 40.0, "room": "A-1", "meter": "M1"}):
+            res3 = monitor.check_user(cfg, store, cfg["users"][0], logs.append)
+        self.assertTrue(res3["ok"])
+        snap3 = store.snapshot()
+        self.assertFalse(snap3["users"]["20230001"]["sessionExpired"])
+        self.assertEqual(snap3["users"]["20230001"]["expiredAlertedAt"], 0)
+        self.assertEqual(snap3["users"]["20230001"]["error"], "")
 
     def test_healthy_balance_resets_alerted_at(self):
         cfg = self._base_cfg()

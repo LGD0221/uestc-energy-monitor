@@ -1,4 +1,4 @@
-"""本地机密存储：Windows 用 DPAPI 加密，其它平台靠文件权限。"""
+"""本地机密存储：使用 Windows DPAPI 加密，并收紧文件 ACL。"""
 
 import base64
 import os
@@ -56,14 +56,17 @@ def unprotect(value: str) -> str:
 
 
 def tighten(path: str) -> None:
-    """尽力把文件权限收紧到仅当前用户可读。"""
+    """尽力把文件 ACL 收紧到仅当前用户可读。"""
+    if sys.platform != "win32":
+        return
     try:
-        if sys.platform == "win32":
-            import subprocess
-            user = os.environ.get("USERNAME", "")
-            subprocess.run(["icacls", path, "/inheritance:r", "/grant:r", user + ":F"],
-                           capture_output=True, timeout=10)
-        else:
-            os.chmod(path, 0o600)
+        import subprocess
+        user = os.environ.get("USERNAME", "")
+        if user:
+            subprocess.run(
+                ["icacls", path, "/inheritance:r", "/grant:r", user + ":F"],
+                capture_output=True,
+                timeout=10,
+            )
     except Exception:
         pass

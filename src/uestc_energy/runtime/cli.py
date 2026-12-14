@@ -6,7 +6,7 @@ import time
 
 from .. import __version__
 from ..core import browser_login, notify
-from ..core.client import Client, UserNeedsMFA
+from ..core.client import Client
 from ..storage import config, log as log_mod
 from ..storage.history import HistoryStore
 from . import monitor, scheduler
@@ -14,26 +14,6 @@ from . import monitor, scheduler
 
 def _log(message: str) -> None:
     log_mod.emit(message)
-
-
-def _login(state: dict, user: dict) -> Client:
-    client = Client(user, state, _log)
-    try:
-        client.start_login()
-        return client
-    except UserNeedsMFA as exc:
-        if exc.kind not in ("sms", "email"):
-            raise SystemExit(f"该账号需要「{exc.kind}」方式二次认证，请在 Web 面板里完成")
-        kind = "邮件" if exc.kind == "email" else "短信"
-        info = client.send_code("phone" if exc.kind == "sms" else "email")
-        if not isinstance(info, dict) or info.get("res") != "success":
-            raise SystemExit("验证码发送失败：" + str((info or {}).get("returnMessage") or info))
-        _log(f"已发送{kind}验证码，请查看{kind}")
-        code = input("请输入验证码（直接回车跳过）：").strip()
-        if not code:
-            raise SystemExit("未输入验证码，已取消")
-        client.finish_login(code, trust=True)
-        return client
 
 
 def _find(cfg: dict, keys: list[str]) -> list[dict]:
@@ -53,7 +33,7 @@ def _print_help() -> None:
         "  dev [--port N] [--no-browser]   开发热更新模式（改 .py 自动重启，改 HTML 秒刷）\n"
         "  web [--port N] [--no-browser]   仅启动本地 Web 面板（不启动托盘）\n"
         "  check [学号/备注...]             立即查询一次电费（适合定时任务调用）\n"
-        "  login [--browser] [学号/备注...] 登录并保存会话（--browser 弹出浏览器过图形验证码）\n"
+        "  login [学号/备注...]             弹出浏览器完成登录并保存会话\n"
         "  run                             持续前台轮询\n"
         "  notify                          向所有启用渠道发送自检消息\n"
         "  schedule [status|enable|disable] 管理本机系统定时任务（零常驻模式）\n"
@@ -107,7 +87,7 @@ def _handle_schedule(cfg: dict, args: list[str]) -> int:
             print(f"命令：{info['command']}")
         return 0
     if action == "enable":
-        interval = cfg.get("intervalMinutes", 30)
+        interval = cfg.get("scheduleIntervalMinutes", cfg.get("intervalMinutes", 30))
         info = scheduler.enable(interval)
         print(info.get("detail") or "已注册系统定时任务")
         return 0
@@ -155,31 +135,36 @@ def main(argv: list[str]) -> int:
         return 1
 
     if command == "login":
-        use_browser = "--browser" in keys
         filter_keys = [k for k in keys if k != "--browser"]
         for user in _find(cfg, filter_keys):
-            if use_browser:
-                res = browser_login.login_via_browser(log=_log)
-                client = Client(user, state_store.data, _log)
+            res = browser_login.login_via_browser(log=_log)
+            client = Client(user, state_store.data, _log)
+            with state_store.lock:
                 client.import_cookies(res["cookies"])
-                if res.get("fingerprint"):
-                    user["fingerprint"] = res["fingerprint"]
-                    config.save(cfg)
-            else:
-                _login(state_store.data, user)
+                username = str(user.get("username") or "").strip()
+                rec = state_store.data.setdefault("users", {}).setdefault(username, {})
+                rec["sessionExpired"] = False
+                rec["expiredAlertedAt"] = 0
+                rec.pop("needsMfa", None)
+                rec["error"] = ""
         state_store.save()
         _log("会话已保存")
         return 0
 
     if command == "run":
-        interval = max(1, int(float(cfg.get("intervalMinutes") or 30) * 60))
         while True:
+            cfg = config.load()
+            state_store.reload()
             monitor.check_all(cfg, state_store, _log, history=history_store)
             state_store.save()
+            interval = max(1, int(float(cfg.get("intervalMinutes") or 30) * 60))
             _log(f"下次检查：{interval // 60} 分钟后")
             time.sleep(interval)
 
-    for user in _find(cfg, keys):
-        monitor.check_user(cfg, state_store, user, _log, history=history_store)
+    if not keys:
+        monitor.check_all(cfg, state_store, _log, history=history_store)
+    else:
+        for user in _find(cfg, keys):
+            monitor.check_user(cfg, state_store, user, _log, history=history_store)
     state_store.save()
     return 0

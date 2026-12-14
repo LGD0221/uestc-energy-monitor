@@ -95,7 +95,7 @@
         </div>
         <div class="form-grid">
           <div class="field">
-            <label for="setInterval">检查间隔（分钟）</label>
+            <label for="setInterval">应用内监控间隔（分钟）</label>
             <input id="setInterval" type="number" min="1" step="1">
           </div>
           <div class="field">
@@ -120,6 +120,10 @@
             <span id="schedBadge" class="badge badge-idle">检测中</span>
           </div>
           <div id="schedDetail" class="muted">注册后即使退出托盘程序，系统也会按检查间隔自动静默查询。</div>
+        </div>
+        <div class="field">
+          <label for="setScheduleInterval">定时任务检查间隔（分钟，1-1439）</label>
+          <input id="setScheduleInterval" type="number" min="1" max="1439" step="1">
         </div>
         <div id="schedCmd" class="sched-cmd" style="display:none"></div>
         <div class="toolbar">
@@ -190,10 +194,8 @@
     <div class="modal-fields">
       <div class="field"><label>备注名</label><input id="uName" placeholder="如：宿舍 A-101"></div>
       <div class="field"><label>学号 *</label><input id="uUsername" placeholder="统一身份认证账号"></div>
-      <div class="field"><label>统一身份认证密码</label><input id="uPassword" type="password" placeholder="编辑时留空则保留原密码"></div>
       <div class="field"><label>单独阈值（元，留空用全局）</label><input id="uThreshold" type="number" step="0.5"></div>
       <div class="field"><label>接收渠道标签（逗号分隔，留空用全局）</label><input id="uTags" placeholder="如：serverchan"></div>
-      <div class="field"><label>浏览器指纹（可选，免短信用）</label><input id="uFingerprint" placeholder="MULTIFACTOR_BROWSER_FINGERPRINT"></div>
       <label class="check-row"><input id="uEnabled" type="checkbox" checked> 启用该用户</label>
     </div>
     <div class="modal-foot">
@@ -231,26 +233,6 @@
     <div class="modal-foot">
       <button type="button" onclick="channelModal.close()">取消</button>
       <button type="button" class="btn-primary" id="btnSaveChannel">保存</button>
-    </div>
-  </dialog>
-
-  <!-- 二次认证弹窗 -->
-  <dialog id="mfaModal">
-    <h3 style="margin:0">统一身份认证 / 二次认证</h3>
-    <div class="modal-fields">
-      <div id="mfaInfo" class="muted">正在发起登录…</div>
-      <div id="mfaActions" style="display:none;flex-direction:column;gap:10px">
-        <div class="toolbar">
-          <button type="button" id="btnSendSms">发送短信验证码</button>
-          <button type="button" id="btnSendEmail">发送邮件验证码</button>
-        </div>
-        <div class="field"><label>验证码</label><input id="mfaCode" placeholder="请输入 6 位验证码"></div>
-        <label class="check-row"><input id="mfaTrust" type="checkbox" checked> 信任此设备（免后续频繁短信）</label>
-      </div>
-    </div>
-    <div class="modal-foot">
-      <button type="button" onclick="mfaModal.close()">关闭</button>
-      <button type="button" class="btn-primary" id="btnSubmitMfa" style="display:none">提交认证</button>
     </div>
   </dialog>
 

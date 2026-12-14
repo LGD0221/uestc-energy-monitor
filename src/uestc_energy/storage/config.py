@@ -18,6 +18,7 @@ APP_DIR_NAME = "uestc-energy"
 
 DEFAULT: dict[str, Any] = {
     "intervalMinutes": 30,
+    "scheduleIntervalMinutes": 30,
     "thresholdYuan": 10.0,
     "repeatNotifyHours": 12,
     "channelTags": [],
@@ -39,18 +40,23 @@ DEFAULT: dict[str, Any] = {
 
 SECRET_FIELDS = {
     "channels": ("sendKey", "authCode"),
-    "users": ("password",),
 }
 
 
 def app_dir() -> Path:
-    """应用根目录：打包后是 exe 所在目录，源码运行时是项目根目录。"""
+    """应用根目录：便携版/打包版为启动器所在目录，源码运行时为仓库根目录。"""
+    env_root = os.environ.get("UESTC_ENERGY_ROOT", "").strip()
+    if env_root:
+        return Path(env_root).resolve()
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent
     here = Path(__file__).resolve()
-    # src/uestc_energy/storage/config.py -> parents[2] == src -> parents[3] == repo root
+    # src/uestc_energy/storage/config.py -> parents[2] == src -> parents[3] == app/ or repo root
     if len(here.parents) >= 4 and here.parents[2].name == "src":
-        return here.parents[3]
+        root = here.parents[3]
+        if root.name == "app" and (root.parent / "runtime").is_dir():
+            return root.parent
+        return root
     return here.parents[2]
 
 
@@ -144,6 +150,8 @@ def load() -> dict[str, Any]:
         raw = json.load(fh)
     cfg = copy.deepcopy(DEFAULT)
     cfg.update(raw)
+    if "scheduleIntervalMinutes" not in raw and "intervalMinutes" in raw:
+        cfg["scheduleIntervalMinutes"] = raw["intervalMinutes"]
     for key, fields in SECRET_FIELDS.items():
         cfg[key] = _decrypt_collection(cfg.get(key), fields)
     return AppConfig.from_dict(cfg).to_dict()
@@ -158,10 +166,12 @@ def save(cfg: dict[str, Any], plain: bool = False) -> None:
     _atomic_write_json(config_path(), out, tighten_perm=True)
 
 
-def load_state() -> dict[str, Any]:
-    migrate_legacy_files()
+def load_state(path: Path | None = None) -> dict[str, Any]:
+    if path is None:
+        migrate_legacy_files()
+    target = path or state_path()
     try:
-        with open(state_path(), "r", encoding="utf-8") as fh:
+        with open(target, "r", encoding="utf-8") as fh:
             data = json.load(fh)
             return data if isinstance(data, dict) else {}
     except Exception:
@@ -187,12 +197,7 @@ def mask_secret(value: str, preview_ends: bool = False) -> str:
 def mask_config(cfg: dict[str, Any]) -> dict[str, Any]:
     """生成可供 Web UI 展示的脱敏配置（绝不把明文密码/密钥发给浏览器）。"""
     normalized = AppConfig.from_dict(cfg).to_dict()
-    users = []
-    for u in normalized.get("users") or []:
-        item = dict(u)
-        pwd = str(item.pop("password", "") or "")
-        item["hasPassword"] = bool(pwd)
-        users.append(item)
+    users = [dict(u) for u in normalized.get("users") or []]
 
     channels = []
     for ch in normalized.get("channels") or []:
@@ -209,6 +214,7 @@ def mask_config(cfg: dict[str, Any]) -> dict[str, Any]:
 
     return {
         "intervalMinutes": normalized["intervalMinutes"],
+        "scheduleIntervalMinutes": normalized["scheduleIntervalMinutes"],
         "thresholdYuan": normalized["thresholdYuan"],
         "repeatNotifyHours": normalized["repeatNotifyHours"],
         "channelTags": normalized["channelTags"],
@@ -223,7 +229,7 @@ class StateStore:
     def __init__(self, initial: dict[str, Any] | None = None, path: Path | None = None) -> None:
         self._lock = threading.RLock()
         self._path = path
-        self._data: dict[str, Any] = copy.deepcopy(initial) if initial is not None else load_state()
+        self._data: dict[str, Any] = copy.deepcopy(initial) if initial is not None else load_state(path=path)
 
     @property
     def lock(self) -> threading.RLock:
@@ -250,6 +256,19 @@ class StateStore:
     def has_session(self, username: str) -> bool:
         with self._lock:
             return bool((self._data.get("sessions") or {}).get(username))
+
+    def reload(self) -> bool:
+        """从磁盘重新加载最新状态（若文件存在），避免旧内存覆盖其他进程写入。"""
+        target = self._path or state_path()
+        if not target.exists():
+            return False
+        fresh = load_state(path=target)
+        if not fresh:
+            return False
+        with self._lock:
+            self._data.clear()
+            self._data.update(fresh)
+        return True
 
     def save(self) -> None:
         with self._lock:

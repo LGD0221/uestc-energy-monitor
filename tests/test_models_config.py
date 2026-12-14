@@ -35,8 +35,11 @@ class ModelsAndConfigTests(unittest.TestCase):
         model = AppConfig.from_dict(raw)
         dumped = model.to_dict()
         self.assertEqual(dumped["intervalMinutes"], 15.0)
+        self.assertEqual(dumped["scheduleIntervalMinutes"], 15)
         self.assertEqual(dumped["thresholdYuan"], 12.5)
         self.assertEqual(dumped["users"][0]["thresholdYuan"], 8.0)
+        self.assertNotIn("password", dumped["users"][0])
+        self.assertNotIn("fingerprint", dumped["users"][0])
         self.assertEqual(dumped["channels"][1]["smtpHost"], "smtp.qq.com")
         self.assertEqual(dumped["channels"][1]["smtpPort"], 465)
 
@@ -50,7 +53,6 @@ class ModelsAndConfigTests(unittest.TestCase):
         }
         masked = config.mask_config(cfg)
         self.assertNotIn("password", masked["users"][0])
-        self.assertTrue(masked["users"][0]["hasPassword"])
         self.assertNotIn("sendKey", masked["channels"][0])
         self.assertTrue(masked["channels"][0]["hasSendKey"])
         self.assertEqual(masked["channels"][0]["targetPreview"], "SCT123…0XYZ")
@@ -84,6 +86,26 @@ class ModelsAndConfigTests(unittest.TestCase):
         ch = ChannelConfig.from_dict({"tag": "t1", "type": "email"})
         self.assertEqual(ch.smtp_host, "smtp.qq.com")
         self.assertEqual(ch.smtp_port, 465)
+
+    def test_schedule_interval_separate_and_clamped(self):
+        model = AppConfig.from_dict({"intervalMinutes": 15, "scheduleIntervalMinutes": 2000})
+        dumped = model.to_dict()
+        self.assertEqual(dumped["intervalMinutes"], 15.0)
+        self.assertEqual(dumped["scheduleIntervalMinutes"], 1439)
+
+    def test_state_store_reload_reads_latest_disk_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_file = Path(tmp) / "state.json"
+            store = config.StateStore(initial={"lastCheckAt": 100, "users": {"u1": {"balance": 10.0}}}, path=state_file)
+            store.save()
+
+            # 模拟外部定时任务进程更新了 state.json
+            external = config.StateStore(initial={"lastCheckAt": 200, "users": {"u1": {"balance": 8.5}}}, path=state_file)
+            external.save()
+
+            self.assertTrue(store.reload())
+            self.assertEqual(store.data["lastCheckAt"], 200)
+            self.assertEqual(store.data["users"]["u1"]["balance"], 8.5)
 
 
 if __name__ == "__main__":

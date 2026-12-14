@@ -64,29 +64,27 @@ class WebApiTests(unittest.TestCase):
         self.assertNotIn("__SESSION_TOKEN__", html)
         self.assertIn("UESTC 电费监控", html)
 
-    def test_user_crud_and_secret_preservation(self):
+    def test_user_crud(self):
         status, data = self._req("/api/users", method="POST", body={
             "name": "测试宿舍",
             "username": "20230009",
-            "password": "top-secret-password",
             "thresholdYuan": "15",
         })
         self.assertEqual(status, 200)
         users = data["config"]["users"]
         self.assertEqual(len(users), 1)
-        self.assertTrue(users[0]["hasPassword"])
         self.assertNotIn("password", users[0])
+        self.assertEqual(users[0]["thresholdYuan"], 15.0)
 
-        # 编辑用户时留空密码应保留原密码
+        # 编辑用户
         status, data = self._req("/api/users/0", method="PUT", body={
             "name": "改名宿舍",
             "username": "20230009",
-            "password": "",
             "thresholdYuan": "20",
         })
         self.assertEqual(status, 200)
         self.assertEqual(data["config"]["users"][0]["name"], "改名宿舍")
-        self.assertEqual(self.runtime.get_cfg()["users"][0]["password"], "top-secret-password")
+        self.assertEqual(data["config"]["users"][0]["thresholdYuan"], 20.0)
 
         # 删除用户
         status, data = self._req("/api/users/0", method="DELETE")
@@ -105,6 +103,80 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(cfg["intervalMinutes"], 45.0)
         self.assertEqual(cfg["thresholdYuan"], 12.5)
         self.assertEqual(cfg["channelTags"], ["serverchan", "qqmail"])
+
+    def test_settings_auto_syncs_enabled_scheduler_only_on_schedule_interval_change(self):
+        enabled_status = {"supported": True, "enabled": True, "detail": "已注册"}
+        updated_status = {"supported": True, "enabled": True, "detail": "每 90 分钟"}
+        with (
+            patch("uestc_energy.web.server.scheduler.get_status", return_value=enabled_status) as mock_status,
+            patch("uestc_energy.web.server.scheduler.enable", return_value=updated_status) as mock_enable,
+        ):
+            # 仅修改应用内监控间隔，不应触发定时任务重注册
+            status, data = self._req("/api/settings", method="PUT", body={
+                "intervalMinutes": 15,
+                "scheduleIntervalMinutes": 30,
+                "thresholdYuan": 10,
+                "repeatNotifyHours": 12,
+                "channelTags": "",
+            })
+            self.assertEqual(status, 200)
+            self.assertEqual(data["config"]["intervalMinutes"], 15.0)
+            self.assertEqual(data["config"]["scheduleIntervalMinutes"], 30)
+            mock_enable.assert_not_called()
+
+            # 修改定时任务间隔，应自动重新注册定时任务
+            status, data = self._req("/api/settings", method="PUT", body={
+                "intervalMinutes": 15,
+                "scheduleIntervalMinutes": 90,
+                "thresholdYuan": 10,
+                "repeatNotifyHours": 12,
+                "channelTags": "",
+            })
+            self.assertEqual(status, 200)
+            self.assertEqual(data["config"]["scheduleIntervalMinutes"], 90)
+            self.assertEqual(data["scheduler"], updated_status)
+            mock_status.assert_called_once()
+            mock_enable.assert_called_once_with(90)
+
+    def test_config_reloaded_from_disk_before_modification(self):
+        # 先写入初始配置到磁盘
+        self._req("/api/settings", method="PUT", body={
+            "intervalMinutes": 20,
+            "scheduleIntervalMinutes": 40,
+            "thresholdYuan": 10,
+            "repeatNotifyHours": 12,
+            "channelTags": "",
+        })
+        # 模拟外部进程/手工修改 config.json，新增一个用户
+        disk_cfg = config.load()
+        disk_cfg["users"].append({"name": "外部用户", "username": "20269999", "enabled": True})
+        config.save(disk_cfg)
+
+        # 通过 Web API 修改设置，修改前应先重新读取磁盘，保留外部新增的用户
+        status, data = self._req("/api/settings", method="PUT", body={
+            "intervalMinutes": 25,
+            "scheduleIntervalMinutes": 40,
+            "thresholdYuan": 15,
+            "repeatNotifyHours": 12,
+            "channelTags": "",
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(data["config"]["intervalMinutes"], 25.0)
+        self.assertEqual(len(data["config"]["users"]), 1)
+        self.assertEqual(data["config"]["users"][0]["username"], "20269999")
+
+    def test_enable_scheduler_saves_schedule_interval(self):
+        with patch(
+            "uestc_energy.web.server.scheduler.enable",
+            return_value={"supported": True, "enabled": True, "detail": "每 45 分钟"},
+        ) as mock_enable:
+            status, data = self._req("/api/scheduler/enable", method="POST", body={
+                "scheduleIntervalMinutes": 45,
+            })
+        self.assertEqual(status, 200)
+        self.assertTrue(data["enabled"])
+        mock_enable.assert_called_once_with(45)
+        self.assertEqual(self.runtime.get_cfg()["scheduleIntervalMinutes"], 45)
 
     def test_static_assets_and_history_endpoints(self):
         with request.urlopen(self.base + "/static/styles.css", timeout=5) as resp:

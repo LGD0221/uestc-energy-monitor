@@ -8,8 +8,6 @@ import logging
 import os
 import queue
 import secrets
-import subprocess
-import sys
 import threading
 import time
 from http import HTTPStatus
@@ -20,7 +18,7 @@ from urllib.parse import parse_qs, urlparse
 
 from .. import __version__
 from ..core import browser_login, notify
-from ..core.client import Client, UserNeedsMFA
+from ..core.client import Client
 from ..runtime import monitor as monitor_mod, scheduler
 from ..storage import config, log as log_mod
 from ..storage.history import HistoryStore
@@ -122,7 +120,6 @@ class AppRuntime:
 
         self._monitor_lock = threading.Lock()
         self._monitor: monitor_mod.Monitor | None = None
-        self._pending_mfa: dict[str, Client] = {}
         self._browser_login_lock = threading.Lock()
         self._browser_login_cancel: threading.Event | None = None
         self._on_quit = on_quit
@@ -136,8 +133,17 @@ class AppRuntime:
     def log(self, message: str) -> None:
         log_mod.emit(message)
 
+    def _reload_cfg_locked(self) -> None:
+        """在修改或读取前从磁盘重新加载配置（若配置文件已存在）。"""
+        if config.config_path().exists():
+            try:
+                self._cfg = config.load()
+            except Exception:
+                pass
+
     def get_cfg(self) -> dict[str, Any]:
         with self._cfg_lock:
+            self._reload_cfg_locked()
             return copy.deepcopy(self._cfg)
 
     def is_monitoring(self) -> bool:
@@ -151,6 +157,7 @@ class AppRuntime:
             return {"running": running, "seconds": seconds}
 
     def bootstrap(self) -> dict[str, Any]:
+        self.state_store.reload()
         return {
             "version": __version__,
             "configDir": str(config.app_dir()),
@@ -215,16 +222,45 @@ class AppRuntime:
         return filename, csv_text
 
     # ---------- 设置 ----------
+    def _sync_scheduler_if_enabled(self, interval_minutes: int) -> dict[str, Any] | None:
+        status = scheduler.get_status()
+        if not (status.get("supported") and status.get("enabled")):
+            return None
+        try:
+            updated = scheduler.enable(interval_minutes)
+            self.log(f"已自动同步系统定时任务间隔（每 {interval_minutes} 分钟执行一次）")
+            self.event_hub.publish("scheduler", updated)
+            return updated
+        except Exception as exc:
+            self.log(f"自动同步系统定时任务失败：{exc}")
+            return None
+
     def update_settings(self, payload: dict[str, Any]) -> dict[str, Any]:
+        masked, _ = self.update_settings_with_sync(payload)
+        return masked
+
+    def update_settings_with_sync(self, payload: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any] | None]:
         try:
             interval = max(1.0, float(payload.get("intervalMinutes", 30)))
             threshold = float(payload.get("thresholdYuan", 10))
             repeat_hours = max(0.0, float(payload.get("repeatNotifyHours", 12)))
+            raw_sched = payload.get("scheduleIntervalMinutes")
+            schedule_interval = (
+                max(1, min(1439, int(round(float(raw_sched)))))
+                if raw_sched not in (None, "")
+                else None
+            )
         except (TypeError, ValueError) as exc:
             raise ValueError("间隔、阈值与重复提醒间隔必须是数字") from exc
         tags = split_tags(payload.get("channelTags"))
         with self._cfg_lock:
+            self._reload_cfg_locked()
+            prev_sched = int(
+                round(float(self._cfg.get("scheduleIntervalMinutes") or self._cfg.get("intervalMinutes") or 30))
+            )
+            effective_sched = prev_sched if schedule_interval is None else schedule_interval
             self._cfg["intervalMinutes"] = interval
+            self._cfg["scheduleIntervalMinutes"] = effective_sched
             self._cfg["thresholdYuan"] = threshold
             self._cfg["repeatNotifyHours"] = repeat_hours
             self._cfg["channelTags"] = tags
@@ -232,7 +268,11 @@ class AppRuntime:
             masked = config.mask_config(self._cfg)
         self.log(f"配置已保存到 {config.config_path()}")
         self.event_hub.publish("config", masked)
-        return masked
+
+        synced_scheduler = None
+        if schedule_interval is not None and effective_sched != prev_sched:
+            synced_scheduler = self._sync_scheduler_if_enabled(effective_sched)
+        return masked, synced_scheduler
 
     # ---------- 用户 ----------
     def add_user(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -242,7 +282,6 @@ class AppRuntime:
         user: dict[str, Any] = {
             "name": str(payload.get("name") or username).strip(),
             "username": username,
-            "password": str(payload.get("password") or ""),
             "enabled": bool(payload.get("enabled", True)),
         }
         if payload.get("thresholdYuan") not in (None, ""):
@@ -250,10 +289,8 @@ class AppRuntime:
         tags = split_tags(payload.get("channelTags"))
         if tags:
             user["channelTags"] = tags
-        fp = str(payload.get("fingerprint") or "").strip()
-        if fp:
-            user["fingerprint"] = fp
         with self._cfg_lock:
+            self._reload_cfg_locked()
             self._cfg.setdefault("users", []).append(user)
             config.save(self._cfg)
             masked = config.mask_config(self._cfg)
@@ -263,6 +300,7 @@ class AppRuntime:
 
     def update_user(self, index: int, payload: dict[str, Any]) -> dict[str, Any]:
         with self._cfg_lock:
+            self._reload_cfg_locked()
             users = self._cfg.get("users") or []
             if index < 0 or index >= len(users):
                 raise IndexError("用户不存在")
@@ -270,12 +308,9 @@ class AppRuntime:
             username = str(payload.get("username") or existing.get("username") or "").strip()
             if not username:
                 raise ValueError("学号不能为空")
-            new_pwd = str(payload.get("password") or "")
-            password = new_pwd if new_pwd else str(existing.get("password") or "")
             updated: dict[str, Any] = {
                 "name": str(payload.get("name") or username).strip(),
                 "username": username,
-                "password": password,
                 "enabled": bool(payload.get("enabled", existing.get("enabled", True))),
             }
             if payload.get("thresholdYuan") not in (None, ""):
@@ -283,9 +318,6 @@ class AppRuntime:
             tags = split_tags(payload.get("channelTags"))
             if tags:
                 updated["channelTags"] = tags
-            fp = str(payload.get("fingerprint") or "").strip()
-            if fp:
-                updated["fingerprint"] = fp
             users[index] = updated
             config.save(self._cfg)
             masked = config.mask_config(self._cfg)
@@ -295,6 +327,7 @@ class AppRuntime:
 
     def delete_user(self, index: int) -> dict[str, Any]:
         with self._cfg_lock:
+            self._reload_cfg_locked()
             users = self._cfg.get("users") or []
             if index < 0 or index >= len(users):
                 raise IndexError("用户不存在")
@@ -302,74 +335,19 @@ class AppRuntime:
             config.save(self._cfg)
             masked = config.mask_config(self._cfg)
         username = str(removed.get("username") or "")
-        self._pending_mfa.pop(username, None)
         self.log(f"已删除用户：{username}")
         self.event_hub.publish("config", masked)
         return masked
 
-    # ---------- 二次认证 ----------
+    # ---------- 浏览器手动登录 ----------
     def _get_user(self, index: int) -> dict[str, Any]:
         with self._cfg_lock:
+            self._reload_cfg_locked()
             users = self._cfg.get("users") or []
             if index < 0 or index >= len(users):
                 raise IndexError("用户不存在")
             return copy.deepcopy(users[index])
 
-    def mfa_start(self, index: int) -> dict[str, Any]:
-        user = self._get_user(index)
-        username = str(user.get("username") or "")
-        client = Client(user, self.state_store.data, self.log)
-        self.log(f"正在登录 {username}")
-        try:
-            client.start_login()
-        except UserNeedsMFA as exc:
-            self._pending_mfa[username] = client
-            return {
-                "needsMfa": True,
-                "kind": exc.kind,
-                "service": str(exc.ctx.get("service") or ""),
-                "message": f"本次登录需要二次认证（{exc.kind}）",
-            }
-        self._pending_mfa.pop(username, None)
-        with self.state_store.lock:
-            rec = self.state_store.data.setdefault("users", {}).setdefault(username, {})
-            rec["needsMfa"] = False
-            rec["error"] = ""
-        self.state_store.save()
-        self.event_hub.publish("state", self.state_store.snapshot())
-        return {"needsMfa": False, "message": "登录成功，会话已保存"}
-
-    def mfa_send_code(self, index: int, kind: str = "phone") -> dict[str, Any]:
-        user = self._get_user(index)
-        username = str(user.get("username") or "")
-        client = self._pending_mfa.get(username)
-        if not client:
-            raise ValueError("尚未发起登录，请先点击「发起登录」")
-        info = client.send_code(kind)
-        if isinstance(info, dict) and info.get("res") != "success":
-            raise ValueError(str(info.get("returnMessage") or info))
-        self.log(f"[{username}] 已发送验证码（{kind}）")
-        return {"ok": True, "message": "验证码已发送，请查看手机/邮箱"}
-
-    def mfa_submit(self, index: int, code: str, trust: bool = True) -> dict[str, Any]:
-        user = self._get_user(index)
-        username = str(user.get("username") or "")
-        client = self._pending_mfa.get(username)
-        if not client:
-            raise ValueError("尚未发起登录，请重新开始认证")
-        if not str(code or "").strip():
-            raise ValueError("验证码不能为空")
-        client.finish_login(str(code).strip(), trust=bool(trust))
-        self._pending_mfa.pop(username, None)
-        with self.state_store.lock:
-            rec = self.state_store.data.setdefault("users", {}).setdefault(username, {})
-            rec["needsMfa"] = False
-            rec["error"] = ""
-        self.state_store.save()
-        self.event_hub.publish("state", self.state_store.snapshot())
-        return {"ok": True, "message": "二次认证通过，会话已保存"}
-
-    # ---------- 浏览器手动登录 ----------
     def start_browser_login(self, index: int) -> dict[str, Any]:
         user = self._get_user(index)
         username = str(user.get("username") or "")
@@ -390,24 +368,16 @@ class AppRuntime:
                     log=self.log,
                     cancel_event=cancel_event,
                 )
+                self.state_store.reload()
                 client = Client(user, self.state_store.data, self.log)
                 with self.state_store.lock:
                     client.import_cookies(result["cookies"])
                     rec = self.state_store.data.setdefault("users", {}).setdefault(username, {})
-                    rec["needsMfa"] = False
+                    rec["sessionExpired"] = False
+                    rec["expiredAlertedAt"] = 0
+                    rec.pop("needsMfa", None)
                     rec["error"] = ""
                 self.state_store.save()
-
-                fp = result.get("fingerprint") or ""
-                if fp:
-                    with self._cfg_lock:
-                        users = self._cfg.get("users") or []
-                        if 0 <= index < len(users) and users[index].get("username") == username:
-                            users[index]["fingerprint"] = fp
-                            config.save(self._cfg)
-                            masked = config.mask_config(self._cfg)
-                            self.event_hub.publish("config", masked)
-                    self.log(f"[{username}] 已自动保存浏览器指纹，后续可免短信")
 
                 monitor_mod.check_user(
                     self.get_cfg(),
@@ -459,6 +429,7 @@ class AppRuntime:
             channel["authCode"] = str(payload.get("authCode") or "").strip()
             channel["to"] = str(payload.get("to") or "").strip()
         with self._cfg_lock:
+            self._reload_cfg_locked()
             self._cfg.setdefault("channels", []).append(channel)
             config.save(self._cfg)
             masked = config.mask_config(self._cfg)
@@ -468,6 +439,7 @@ class AppRuntime:
 
     def update_channel(self, index: int, payload: dict[str, Any]) -> dict[str, Any]:
         with self._cfg_lock:
+            self._reload_cfg_locked()
             channels = self._cfg.get("channels") or []
             if index < 0 or index >= len(channels):
                 raise IndexError("渠道不存在")
@@ -500,6 +472,7 @@ class AppRuntime:
 
     def delete_channel(self, index: int) -> dict[str, Any]:
         with self._cfg_lock:
+            self._reload_cfg_locked()
             channels = self._cfg.get("channels") or []
             if index < 0 or index >= len(channels):
                 raise IndexError("渠道不存在")
@@ -533,6 +506,7 @@ class AppRuntime:
 
     def check_now(self) -> dict[str, Any]:
         def _work() -> None:
+            self.state_store.reload()
             monitor_mod.check_all(self.get_cfg(), self.state_store, self.log, history=self.history_store)
             self.state_store.save()
             self.event_hub.publish("state", self.state_store.snapshot())
@@ -567,7 +541,6 @@ class AppRuntime:
             self._monitor = None
         if mon:
             mon.stop()
-        self.state_store.save()
         if not silent:
             self.log("已停止监控")
         info = {"running": False, "seconds": 0}
@@ -575,8 +548,24 @@ class AppRuntime:
         return info
 
     # ---------- 系统定时任务 ----------
-    def enable_scheduler(self) -> dict[str, Any]:
-        interval = self.get_cfg().get("intervalMinutes", 30)
+    def enable_scheduler(self, interval_minutes: int | float | None = None) -> dict[str, Any]:
+        if interval_minutes not in (None, ""):
+            try:
+                interval = max(1, min(1439, int(round(float(interval_minutes)))))
+            except (TypeError, ValueError) as exc:
+                raise ValueError("定时任务检查间隔必须是数字") from exc
+            with self._cfg_lock:
+                self._reload_cfg_locked()
+                self._cfg["scheduleIntervalMinutes"] = interval
+                config.save(self._cfg)
+                masked = config.mask_config(self._cfg)
+            self.event_hub.publish("config", masked)
+        else:
+            cfg = self.get_cfg()
+            interval = max(
+                1,
+                min(1439, int(round(float(cfg.get("scheduleIntervalMinutes") or cfg.get("intervalMinutes") or 30)))),
+            )
         status = scheduler.enable(interval)
         self.log(status.get("detail") or "已注册系统定时任务")
         self.event_hub.publish("scheduler", status)
@@ -591,12 +580,7 @@ class AppRuntime:
     # ---------- 系统操作 ----------
     def open_dir(self) -> dict[str, Any]:
         path = str(config.app_dir())
-        if sys.platform.startswith("win"):
-            os.startfile(path)  # type: ignore[attr-defined]
-        elif sys.platform == "darwin":
-            subprocess.Popen(["open", path])
-        else:
-            subprocess.Popen(["xdg-open", path])
+        os.startfile(path)  # type: ignore[attr-defined]
         return {"ok": True, "path": path}
 
     def clear_logs(self) -> dict[str, Any]:
@@ -808,7 +792,11 @@ class WebServer:
                     body = self._read_json() if method in ("POST", "PUT") else {}
 
                     if method == "PUT" and path == "/api/settings":
-                        self._send_json({"config": rt.update_settings(body)})
+                        cfg_masked, synced_scheduler = rt.update_settings_with_sync(body)
+                        resp: dict[str, Any] = {"config": cfg_masked}
+                        if synced_scheduler is not None:
+                            resp["scheduler"] = synced_scheduler
+                        self._send_json(resp)
                     elif method == "POST" and path == "/api/users":
                         self._send_json({"config": rt.add_user(body)})
                     elif path.startswith("/api/users/"):
@@ -822,16 +810,6 @@ class WebServer:
                             self._send_json(rt.start_browser_login(idx))
                         elif len(parts) == 5 and parts[3] == "browser-login" and parts[4] == "cancel" and method == "POST":
                             self._send_json(rt.cancel_browser_login())
-                        elif len(parts) == 5 and parts[3] == "mfa" and method == "POST":
-                            action = parts[4]
-                            if action == "start":
-                                self._send_json(rt.mfa_start(idx))
-                            elif action == "send-code":
-                                self._send_json(rt.mfa_send_code(idx, str(body.get("kind") or "phone")))
-                            elif action == "submit":
-                                self._send_json(rt.mfa_submit(idx, str(body.get("code") or ""), bool(body.get("trust", True))))
-                            else:
-                                self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
                         else:
                             self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
                     elif method == "POST" and path == "/api/channels":
@@ -854,7 +832,7 @@ class WebServer:
                     elif method == "POST" and path == "/api/monitor/stop":
                         self._send_json(rt.stop_monitor())
                     elif method == "POST" and path == "/api/scheduler/enable":
-                        self._send_json(rt.enable_scheduler())
+                        self._send_json(rt.enable_scheduler(body.get("scheduleIntervalMinutes")))
                     elif method == "POST" and path == "/api/scheduler/disable":
                         self._send_json(rt.disable_scheduler())
                     elif method == "POST" and path == "/api/logs/clear":

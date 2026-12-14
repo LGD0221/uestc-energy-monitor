@@ -10,7 +10,6 @@ import shutil
 import socket
 import struct
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -27,36 +26,24 @@ _WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 def find_browser() -> str | None:
     """查找本机可用的 Chromium 系浏览器（Edge / Chrome / Chromium）。"""
     candidates: list[str] = []
-    if sys.platform == "win32":
-        roots = [
-            os.environ.get("PROGRAMFILES(X86)", ""),
-            os.environ.get("PROGRAMFILES", ""),
-            os.environ.get("LOCALAPPDATA", ""),
-        ]
-        rel_paths = [
-            r"Microsoft\Edge\Application\msedge.exe",
-            r"Google\Chrome\Application\chrome.exe",
-        ]
-        for root in roots:
-            if not root:
-                continue
-            for rel in rel_paths:
-                candidates.append(str(Path(root) / rel))
-        for name in ("msedge", "chrome", "chromium"):
-            found = shutil.which(name)
-            if found:
-                candidates.append(found)
-    elif sys.platform == "darwin":
-        candidates.extend([
-            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-            "/Applications/Chromium.app/Contents/MacOS/Chromium",
-        ])
-    else:
-        for name in ("microsoft-edge", "google-chrome", "chromium", "chromium-browser"):
-            found = shutil.which(name)
-            if found:
-                candidates.append(found)
+    roots = [
+        os.environ.get("PROGRAMFILES(X86)", ""),
+        os.environ.get("PROGRAMFILES", ""),
+        os.environ.get("LOCALAPPDATA", ""),
+    ]
+    rel_paths = [
+        r"Microsoft\Edge\Application\msedge.exe",
+        r"Google\Chrome\Application\chrome.exe",
+    ]
+    for root in roots:
+        if not root:
+            continue
+        for rel in rel_paths:
+            candidates.append(str(Path(root) / rel))
+    for name in ("msedge", "chrome", "chromium"):
+        found = shutil.which(name)
+        if found:
+            candidates.append(found)
 
     for path in candidates:
         if path and Path(path).exists():
@@ -184,10 +171,9 @@ class _CdpClient:
             pass
 
 
-def extract_uestc_cookies(raw_cookies: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], str]:
-    """从 CDP 返回的 Cookie 列表中提取 uestc.edu.cn 相关会话与浏览器指纹。"""
+def extract_uestc_cookies(raw_cookies: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """从 CDP 返回的 Cookie 列表中提取 uestc.edu.cn 相关会话 Cookie。"""
     cookies: list[dict[str, Any]] = []
-    fingerprint = ""
     for item in raw_cookies or []:
         domain = str(item.get("domain") or "")
         name = str(item.get("name") or "")
@@ -201,9 +187,7 @@ def extract_uestc_cookies(raw_cookies: list[dict[str, Any]]) -> tuple[list[dict[
                 "domain": domain,
                 "path": str(item.get("path") or "/"),
             })
-            if name == auth.BFP_COOKIE:
-                fingerprint = value
-    return cookies, fingerprint
+    return cookies
 
 
 def _has_portal_cookie(cookies: list[dict[str, Any]]) -> bool:
@@ -266,18 +250,18 @@ def login_via_browser(
                 raise RuntimeError("浏览器窗口已关闭，未完成登录")
             try:
                 res = cdp.call("Storage.getCookies")
-                cookies, fingerprint = extract_uestc_cookies(res.get("cookies") or [])
+                cookies = extract_uestc_cookies(res.get("cookies") or [])
                 if _has_portal_cookie(cookies):
                     # 稍等 0.5 秒让门户落地其余 Cookie
                     time.sleep(0.5)
                     res2 = cdp.call("Storage.getCookies")
-                    cookies, fingerprint = extract_uestc_cookies(res2.get("cookies") or [])
+                    cookies = extract_uestc_cookies(res2.get("cookies") or [])
                     log_fn(f"已捕获门户会话凭证（共 {len(cookies)} 条 Cookie）")
                     try:
                         cdp.call("Browser.close")
                     except Exception:
                         pass
-                    return {"cookies": cookies, "fingerprint": fingerprint}
+                    return {"cookies": cookies}
             except ConnectionError:
                 if proc.poll() is not None:
                     raise RuntimeError("浏览器窗口已关闭，未完成登录")

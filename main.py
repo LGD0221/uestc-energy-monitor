@@ -8,15 +8,23 @@ CLI_COMMANDS = {"check", "run", "login", "notify", "web", "dev", "schedule", "he
 
 
 def _base_dir() -> str:
+    env_root = os.environ.get("UESTC_ENERGY_ROOT", "").strip()
+    if env_root:
+        return os.path.abspath(env_root)
     if getattr(sys, "frozen", False):
         return os.path.dirname(os.path.abspath(sys.executable))
-    return os.path.dirname(os.path.abspath(__file__))
+    here = os.path.dirname(os.path.abspath(__file__))
+    parent = os.path.dirname(here)
+    if os.path.basename(here) == "app" and os.path.isdir(os.path.join(parent, "runtime")):
+        return parent
+    return here
 
 
 def _ensure_src_path() -> None:
     if getattr(sys, "frozen", False):
         return
-    src_dir = os.path.join(_base_dir(), "src")
+    here = os.path.dirname(os.path.abspath(__file__))
+    src_dir = os.path.join(here, "src")
     if os.path.isdir(src_dir) and src_dir not in sys.path:
         sys.path.insert(0, src_dir)
 

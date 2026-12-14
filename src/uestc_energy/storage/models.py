@@ -22,11 +22,9 @@ def _opt_float(value: Any) -> float | None:
 class UserConfig:
     username: str
     name: str = ""
-    password: str = ""
     enabled: bool = True
     threshold_yuan: float | None = None
     channel_tags: list[str] = field(default_factory=list)
-    fingerprint: str = ""
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> UserConfig:
@@ -35,26 +33,21 @@ class UserConfig:
         return cls(
             username=username,
             name=name,
-            password=str(raw.get("password") or ""),
             enabled=bool(raw.get("enabled", True)),
             threshold_yuan=_opt_float(raw.get("thresholdYuan")),
             channel_tags=split_tags(raw.get("channelTags")),
-            fingerprint=str(raw.get("fingerprint") or "").strip(),
         )
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
             "name": self.name or self.username,
             "username": self.username,
-            "password": self.password,
             "enabled": self.enabled,
         }
         if self.threshold_yuan is not None:
             out["thresholdYuan"] = self.threshold_yuan
         if self.channel_tags:
             out["channelTags"] = list(self.channel_tags)
-        if self.fingerprint:
-            out["fingerprint"] = self.fingerprint
         return out
 
 
@@ -107,9 +100,15 @@ class ChannelConfig:
         return out
 
 
+def _clamp_schedule_interval(value: Any, fallback: float = 30.0) -> int:
+    raw = fallback if value in (None, "") else value
+    return max(1, min(1439, int(round(float(raw or 30)))))
+
+
 @dataclass
 class AppConfig:
     interval_minutes: float = 30.0
+    schedule_interval_minutes: int = 30
     threshold_yuan: float = 10.0
     repeat_notify_hours: float = 12.0
     channel_tags: list[str] = field(default_factory=list)
@@ -118,8 +117,14 @@ class AppConfig:
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> AppConfig:
+        interval = max(1.0, float(raw.get("intervalMinutes") or 30.0))
+        schedule_interval = _clamp_schedule_interval(
+            raw.get("scheduleIntervalMinutes"),
+            fallback=interval,
+        )
         return cls(
-            interval_minutes=max(1.0, float(raw.get("intervalMinutes") or 30.0)),
+            interval_minutes=interval,
+            schedule_interval_minutes=schedule_interval,
             threshold_yuan=float(raw.get("thresholdYuan") if raw.get("thresholdYuan") is not None else 10.0),
             repeat_notify_hours=max(0.0, float(raw.get("repeatNotifyHours") if raw.get("repeatNotifyHours") is not None else 12.0)),
             channel_tags=split_tags(raw.get("channelTags")),
@@ -130,6 +135,7 @@ class AppConfig:
     def to_dict(self) -> dict[str, Any]:
         return {
             "intervalMinutes": self.interval_minutes,
+            "scheduleIntervalMinutes": self.schedule_interval_minutes,
             "thresholdYuan": self.threshold_yuan,
             "repeatNotifyHours": self.repeat_notify_hours,
             "channelTags": list(self.channel_tags),
@@ -146,7 +152,8 @@ class UserState:
     meter: str | None = None
     last_check_at: int = 0
     alerted_at: int = 0
-    needs_mfa: bool = False
+    session_expired: bool = False
+    expired_alerted_at: int = 0
     error: str = ""
 
     @classmethod
@@ -158,7 +165,8 @@ class UserState:
             meter=raw.get("meter"),
             last_check_at=int(raw.get("lastCheckAt") or 0),
             alerted_at=int(raw.get("alertedAt") or 0),
-            needs_mfa=bool(raw.get("needsMfa", False)),
+            session_expired=bool(raw.get("sessionExpired", False)),
+            expired_alerted_at=int(raw.get("expiredAlertedAt") or 0),
             error=str(raw.get("error") or ""),
         )
 
@@ -170,6 +178,7 @@ class UserState:
             "meter": self.meter,
             "lastCheckAt": self.last_check_at,
             "alertedAt": self.alerted_at,
-            "needsMfa": self.needs_mfa,
+            "sessionExpired": self.session_expired,
+            "expiredAlertedAt": self.expired_alerted_at,
             "error": self.error,
         }

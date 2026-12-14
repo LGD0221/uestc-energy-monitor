@@ -153,10 +153,7 @@ def render_notes(
         [
             "### 下载说明",
             "",
-            "- **Windows 单文件**：`uestc-energy-windows.exe`，解压运行。",
-            "- **Windows 目录版**：`uestc-energy-windows-onedir.zip`，适合单文件版被安全软件拦截时使用。",
-            "- **Linux 单文件**：`uestc-energy-linux`，添加执行权限后运行。",
-            "- **Linux 目录版**：`uestc-energy-linux-onedir.zip`，适合单文件版无法启动时使用。",
+            "- **Windows 便携版**：`uestc-energy-windows-portable.zip`，解压后直接运行 `uestc-energy.exe`（内嵌官方 Embeddable Python 运行时，无需安装 Python，配置与数据均保存在同级目录）。",
             "",
         ]
     )

@@ -8,7 +8,7 @@ import time
 from typing import Any, Callable
 
 from ..core import notify
-from ..core.client import Client, UserNeedsMFA
+from ..core.client import Client, LoginRequired
 from ..storage.config import StateStore
 from ..storage.history import HistoryStore
 
@@ -39,6 +39,47 @@ def format_message(user: dict[str, Any], result: dict[str, Any], threshold: floa
     return title, "\n".join(lines)
 
 
+def format_expired_message(user: dict[str, Any], reason: str) -> tuple[str, str]:
+    name = user.get("name") or user.get("username", "")
+    username = str(user.get("username") or "").strip()
+    title = f"{name} 登录会话已过期，请重新登录"
+    lines = [
+        f"账号：{name}（{username}）",
+        f"原因：{reason}",
+        "当前电费监控已暂停获取该账号余额，请打开控制面板点击「浏览器登录」（或运行 uestc-energy login）重新完成登录。",
+    ]
+    return title, "\n".join(lines)
+
+
+def _repeat_window_seconds(cfg: dict[str, Any]) -> float:
+    repeat_hours = cfg.get("repeatNotifyHours")
+    return float(12 if repeat_hours is None else repeat_hours) * 3600
+
+
+def _send_to_channels(
+    cfg: dict[str, Any],
+    user: dict[str, Any],
+    title: str,
+    body: str,
+    log: Callable[[str], None],
+) -> int:
+    username = str(user.get("username") or "").strip()
+    channels = pick_channels(cfg, user)
+    if not channels:
+        log(f"[{username}] 没有启用的通知渠道，只记录不推送")
+        return 0
+    sent = 0
+    for channel in channels:
+        ok, detail = notify.send(channel, title, body)
+        log(
+            f"[{username}] 推送 {channel.get('tag')}（{channel.get('type')}）："
+            + ("成功" if ok else f"失败 {detail}")
+        )
+        if ok:
+            sent += 1
+    return sent
+
+
 def _state_ctx(state: StateStore | dict[str, Any]):
     if isinstance(state, StateStore):
         return state.data, state.lock
@@ -63,15 +104,29 @@ def check_user(
 
     try:
         result = client.balance()
-    except UserNeedsMFA:
+    except LoginRequired as exc:
         now = int(time.time())
+        err = str(exc)
         with lock:
             record = state_dict.setdefault("users", {}).setdefault(username, {})
-            record["needsMfa"] = True
-            record["error"] = "需要短信二次认证"
+            record["sessionExpired"] = True
+            record.pop("needsMfa", None)
+            record["error"] = err
             record["lastCheckAt"] = now
-        log(f"[{username}] 需要二次认证，请在面板点『短信认证』")
-        return {"ok": False, "error": "需要短信二次认证"}
+            prev_expired_alerted = record.get("expiredAlertedAt") or 0
+        log(f"[{username}] {err}")
+
+        repeat_window = _repeat_window_seconds(cfg)
+        sent = 0
+        if prev_expired_alerted and now - prev_expired_alerted < repeat_window:
+            log(f"[{username}] 仍在会话过期提醒窗口内，本轮不重复推送")
+        else:
+            title, body = format_expired_message(user, err)
+            sent = _send_to_channels(cfg, user, title, body, log)
+            if sent:
+                with lock:
+                    state_dict["users"][username]["expiredAlertedAt"] = now
+        return {"ok": False, "error": err, "sessionExpired": True, "notified": sent}
     except Exception as exc:
         now = int(time.time())
         err = str(exc)
@@ -85,13 +140,15 @@ def check_user(
     now = int(time.time())
     with lock:
         record = state_dict.setdefault("users", {}).setdefault(username, {})
+        record.pop("needsMfa", None)
         record.update({
             "balance": result["balance"],
             "kwh": result["kwh"],
             "room": result.get("room"),
             "meter": result.get("meter"),
             "lastCheckAt": now,
-            "needsMfa": False,
+            "sessionExpired": False,
+            "expiredAlertedAt": 0,
             "error": "",
         })
         state_dict["lastCheckAt"] = now
@@ -120,28 +177,13 @@ def check_user(
             state_dict["users"][username]["alertedAt"] = 0
         return {"ok": True, "balance": result["balance"], "kwh": result["kwh"], "notified": 0}
 
-    repeat_hours = cfg.get("repeatNotifyHours")
-    repeat_window = float(12 if repeat_hours is None else repeat_hours) * 3600
+    repeat_window = _repeat_window_seconds(cfg)
     if prev_alerted and now - prev_alerted < repeat_window:
         log(f"[{username}] 仍在告警窗口内，本轮不重复推送")
         return {"ok": True, "balance": result["balance"], "kwh": result["kwh"], "notified": 0}
 
-    channels = pick_channels(cfg, user)
-    if not channels:
-        log(f"[{username}] 没有启用的通知渠道，只记录不推送")
-        return {"ok": True, "balance": result["balance"], "kwh": result["kwh"], "notified": 0}
-
     title, body = format_message(user, result, threshold)
-    sent = 0
-    for channel in channels:
-        ok, detail = notify.send(channel, title, body)
-        log(
-            f"[{username}] 推送 {channel.get('tag')}（{channel.get('type')}）："
-            + ("成功" if ok else f"失败 {detail}")
-        )
-        if ok:
-            sent += 1
-
+    sent = _send_to_channels(cfg, user, title, body, log)
     if sent:
         with lock:
             state_dict["users"][username]["alertedAt"] = now
@@ -202,6 +244,8 @@ class Monitor(threading.Thread):
             while not self.stop_event.is_set():
                 cfg = self._current_cfg()
                 try:
+                    if isinstance(self.state, StateStore):
+                        self.state.reload()
                     check_all(cfg, self.state, self.log, history=self.history)
                     self.save_state()
                     self.on_event("state", {})

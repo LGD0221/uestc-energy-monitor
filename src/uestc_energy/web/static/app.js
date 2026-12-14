@@ -12,7 +12,6 @@ const state = {
 
 let editUserIdx = null;
 let editChannelIdx = null;
-let mfaUserIdx = null;
 
 // ---------- 主题 ----------
 function applyTheme(theme) {
@@ -94,6 +93,7 @@ function renderScheduler() {
     return;
   }
   btnOn.disabled = false;
+  btnOn.textContent = s.enabled ? "更新定时任务" : "一键注册定时任务";
   btnOff.disabled = !s.enabled;
   badge.className = s.enabled ? "badge badge-ok" : "badge badge-idle";
   badge.textContent = s.enabled ? "已启用" : "未启用";
@@ -108,6 +108,8 @@ function renderSettings() {
   const c = state.config;
   if (!c) return;
   document.getElementById("setInterval").value = c.intervalMinutes;
+  document.getElementById("setScheduleInterval").value =
+    c.scheduleIntervalMinutes != null ? c.scheduleIntervalMinutes : c.intervalMinutes;
   document.getElementById("setThreshold").value = c.thresholdYuan;
   document.getElementById("setRepeat").value = c.repeatNotifyHours;
   document.getElementById("setTags").value = (c.channelTags || []).join(", ");
@@ -193,9 +195,11 @@ function renderUsers() {
     .map((u, idx) => {
       const r = records[u.username] || {};
       const threshold = u.thresholdYuan != null ? u.thresholdYuan : state.config.thresholdYuan;
-      let statusHtml = '<span class="badge badge-idle">未检查</span>';
-      if (r.needsMfa) {
-        statusHtml = '<span class="badge badge-warn">需要短信认证</span>';
+      let statusHtml = r.hasSession
+        ? '<span class="badge badge-idle">未检查</span>'
+        : '<span class="badge badge-idle">未登录</span>';
+      if (r.sessionExpired) {
+        statusHtml = `<span class="badge badge-warn" title="${escapeHtml(r.error || "请点击浏览器登录")}">登录已过期</span>`;
       } else if (r.error) {
         statusHtml = `<span class="badge badge-err" title="${escapeHtml(r.error)}">错误：${escapeHtml(r.error.slice(0, 32))}</span>`;
       } else if (r.balance != null) {
@@ -212,7 +216,6 @@ function renderUsers() {
         <td>${statusHtml}</td>
         <td><div class="actions-cell">
           <button class="btn-sm btn-primary" onclick="startBrowserLogin(${idx})" title="弹出浏览器手动登录并过验证码，自动捕获会话凭证">浏览器登录</button>
-          <button class="btn-sm" onclick="openMfa(${idx})">短信认证</button>
           <button class="btn-sm" onclick="openUserModal(${idx})">编辑</button>
           <button class="btn-sm btn-danger" onclick="deleteUser(${idx})">删除</button>
         </div></td>
@@ -258,10 +261,8 @@ window.openUserModal = function (idx = null) {
   const u = idx !== null ? state.config.users[idx] : {};
   document.getElementById("uName").value = u.name || "";
   document.getElementById("uUsername").value = u.username || "";
-  document.getElementById("uPassword").value = "";
   document.getElementById("uThreshold").value = u.thresholdYuan != null ? u.thresholdYuan : "";
   document.getElementById("uTags").value = (u.channelTags || []).join(", ");
-  document.getElementById("uFingerprint").value = u.fingerprint || "";
   document.getElementById("uEnabled").checked = u.enabled !== false;
   modal.showModal();
 };
@@ -271,10 +272,8 @@ document.getElementById("btnSaveUser").onclick = async () => {
   const payload = {
     name: document.getElementById("uName").value.trim(),
     username: document.getElementById("uUsername").value.trim(),
-    password: document.getElementById("uPassword").value,
     thresholdYuan: document.getElementById("uThreshold").value.trim(),
     channelTags: document.getElementById("uTags").value.trim(),
-    fingerprint: document.getElementById("uFingerprint").value.trim(),
     enabled: document.getElementById("uEnabled").checked,
   };
   try {
@@ -370,60 +369,11 @@ window.deleteChannel = async function (idx) {
   }
 };
 
-// ---------- 浏览器手动登录 & MFA ----------
+// ---------- 浏览器手动登录 ----------
 window.startBrowserLogin = async function (idx) {
   try {
     const res = await api(`/api/users/${idx}/browser-login`, "POST");
     toast(res.message || "已打开浏览器，请手动完成登录与验证码");
-  } catch (err) {
-    toast(err.message);
-  }
-};
-
-window.openMfa = async function (idx) {
-  mfaUserIdx = idx;
-  const modal = document.getElementById("mfaModal");
-  const info = document.getElementById("mfaInfo");
-  const actions = document.getElementById("mfaActions");
-  const submitBtn = document.getElementById("btnSubmitMfa");
-  info.textContent = "正在尝试登录，请稍候…";
-  actions.style.display = "none";
-  submitBtn.style.display = "none";
-  document.getElementById("mfaCode").value = "";
-  modal.showModal();
-  try {
-    const res = await api(`/api/users/${idx}/mfa/start`, "POST");
-    if (!res.needsMfa) {
-      info.textContent = res.message || "登录成功";
-      toast("登录成功");
-    } else {
-      info.textContent = `${res.message}。点击下方按钮获取验证码后填入提交。`;
-      actions.style.display = "flex";
-      submitBtn.style.display = "inline-block";
-    }
-  } catch (err) {
-    info.textContent = "登录失败：" + err.message;
-  }
-};
-
-async function sendMfaCode(kind) {
-  try {
-    const res = await api(`/api/users/${mfaUserIdx}/mfa/send-code`, "POST", { kind });
-    toast(res.message || "验证码已发送");
-  } catch (err) {
-    toast(err.message);
-  }
-}
-document.getElementById("btnSendSms").onclick = () => sendMfaCode("phone");
-document.getElementById("btnSendEmail").onclick = () => sendMfaCode("email");
-document.getElementById("btnSubmitMfa").onclick = async () => {
-  try {
-    const res = await api(`/api/users/${mfaUserIdx}/mfa/submit`, "POST", {
-      code: document.getElementById("mfaCode").value.trim(),
-      trust: document.getElementById("mfaTrust").checked,
-    });
-    toast(res.message || "认证成功");
-    document.getElementById("mfaModal").close();
   } catch (err) {
     toast(err.message);
   }
@@ -465,14 +415,20 @@ document.getElementById("btnSaveSettings").onclick = async () => {
   try {
     const res = await api("/api/settings", "PUT", {
       intervalMinutes: document.getElementById("setInterval").value,
+      scheduleIntervalMinutes: document.getElementById("setScheduleInterval").value,
       thresholdYuan: document.getElementById("setThreshold").value,
       repeatNotifyHours: document.getElementById("setRepeat").value,
       channelTags: document.getElementById("setTags").value,
     });
     state.config = res.config;
+    renderSettings();
+    if (res.scheduler) {
+      state.scheduler = res.scheduler;
+      renderScheduler();
+    }
     renderUsers();
     refreshHistory();
-    toast("运行设置已保存");
+    toast(res.scheduler ? "运行设置已保存，已自动同步定时任务" : "运行设置已保存");
   } catch (err) {
     toast(err.message);
   }
@@ -491,7 +447,11 @@ document.getElementById("btnOpenDir").onclick = () =>
 document.getElementById("btnClearLogs").onclick = () =>
   api("/api/logs/clear", "POST").then(() => { document.getElementById("logBox").textContent = ""; });
 document.getElementById("btnSchedEnable").onclick = () =>
-  api("/api/scheduler/enable", "POST").then(s => { state.scheduler = s; renderScheduler(); toast("已注册系统定时任务"); }).catch(e => toast(e.message));
+  api("/api/scheduler/enable", "POST", {
+    scheduleIntervalMinutes: document.getElementById("setScheduleInterval").value,
+  })
+    .then(s => { state.scheduler = s; renderScheduler(); toast("已注册/更新系统定时任务"); })
+    .catch(e => toast(e.message));
 document.getElementById("btnSchedDisable").onclick = () =>
   api("/api/scheduler/disable", "POST").then(s => { state.scheduler = s; renderScheduler(); toast("已取消系统定时任务"); }).catch(e => toast(e.message));
 

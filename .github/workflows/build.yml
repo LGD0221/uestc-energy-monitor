@@ -9,22 +9,7 @@ on:
 
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            artifact: uestc-energy-windows
-            dist: dist/uestc-energy.exe
-            smoke_onefile: 'python .github/scripts/smoke_test.py dist/uestc-energy.exe'
-            smoke_onedir: 'python .github/scripts/smoke_test.py dist-onedir/uestc-energy/uestc-energy.exe --onedir'
-          - os: ubuntu-latest
-            artifact: uestc-energy-linux
-            dist: dist/uestc-energy
-            smoke_onefile: 'python .github/scripts/smoke_test.py dist/uestc-energy'
-            smoke_onedir: 'python .github/scripts/smoke_test.py dist-onedir/uestc-energy/uestc-energy --onedir'
-
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -35,52 +20,25 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt pyinstaller
+          python -m pip install -r requirements.txt
           python -m pip install --no-deps --no-build-isolation -e .
 
       - name: Compile check
-        run: python -m compileall -q src/uestc_energy main.py
+        run: python -m compileall -q src/uestc_energy main.py scripts/build_portable.py
 
       - name: Run tests
         run: python -m unittest discover -t . -s tests -v
 
-      - name: Build executable
-        run: >
-          python -m PyInstaller --noconfirm --onefile --console
-          --name uestc-energy
-          --paths src
-          --collect-submodules uestc_energy
-          --collect-data uestc_energy
-          --add-data "src/uestc_energy/web/static:uestc_energy/web/static"
-          main.py
+      - name: Build Windows portable bundle
+        run: python scripts/build_portable.py --zip
 
-      - name: Build folder bundle
-        run: >
-          python -m PyInstaller --noconfirm --onedir --console
-          --name uestc-energy
-          --paths src
-          --collect-submodules uestc_energy
-          --collect-data uestc_energy
-          --add-data "src/uestc_energy/web/static:uestc_energy/web/static"
-          --distpath dist-onedir --workpath build-onedir
-          main.py
-
-      - name: Smoke test executable
-        run: ${{ matrix.smoke_onefile }}
-
-      - name: Smoke test folder bundle
-        run: ${{ matrix.smoke_onedir }}
+      - name: Smoke test portable bundle
+        run: python .github/scripts/smoke_test.py dist-portable/uestc-energy/uestc-energy.exe --onedir
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
-          path: ${{ matrix.dist }}
-          if-no-files-found: error
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.artifact }}-onedir
-          path: dist-onedir/uestc-energy
+          name: uestc-energy-windows-portable
+          path: dist-portable/uestc-energy-windows-portable.zip
           if-no-files-found: error
 
   release:
@@ -99,11 +57,7 @@ jobs:
       - name: Assemble release files
         run: |
           mkdir -p out
-          mv artifacts/uestc-energy-windows/uestc-energy.exe out/uestc-energy-windows.exe
-          mv artifacts/uestc-energy-linux/uestc-energy out/uestc-energy-linux
-          chmod +x out/uestc-energy-linux
-          cd artifacts/uestc-energy-windows-onedir && zip -qr ../../out/uestc-energy-windows-onedir.zip . && cd ../..
-          cd artifacts/uestc-energy-linux-onedir && zip -qr ../../out/uestc-energy-linux-onedir.zip . && cd ../..
+          mv artifacts/uestc-energy-windows-portable/uestc-energy-windows-portable.zip out/uestc-energy-windows-portable.zip
       - name: Generate release notes
         run: python .github/scripts/generate_release_notes.py --tag "$GITHUB_REF_NAME" --output release-notes.md
       - uses: softprops/action-gh-release@v2

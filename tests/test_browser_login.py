@@ -1,22 +1,21 @@
 import socket
 import unittest
+from unittest.mock import patch
 
-from uestc_energy.core import auth, browser_login
-from uestc_energy.core.client import Client
+from uestc_energy.core import api, auth, browser_login
+from uestc_energy.core.client import Client, LoginRequired
 
 
 class BrowserLoginTests(unittest.TestCase):
-    def test_extract_uestc_cookies_and_fingerprint(self):
+    def test_extract_uestc_cookies(self):
         raw = [
             {"name": "other", "value": "x", "domain": ".example.com", "path": "/"},
             {"name": auth.PORTAL_COOKIE, "value": "portal-token-123", "domain": ".uestc.edu.cn", "path": "/"},
-            {"name": auth.BFP_COOKIE, "value": "A1B2C3D4" * 4, "domain": "idas.uestc.edu.cn", "path": "/"},
             {"name": "CASTGC", "value": "TGT-123", "domain": "idas.uestc.edu.cn", "path": "/authserver"},
         ]
-        cookies, fp = browser_login.extract_uestc_cookies(raw)
-        self.assertEqual(len(cookies), 3)
+        cookies = browser_login.extract_uestc_cookies(raw)
+        self.assertEqual(len(cookies), 2)
         self.assertTrue(browser_login._has_portal_cookie(cookies))
-        self.assertEqual(fp, "A1B2C3D4" * 4)
 
     def test_ws_frame_roundtrip_over_socketpair(self):
         s1, s2 = socket.socketpair()
@@ -31,19 +30,57 @@ class BrowserLoginTests(unittest.TestCase):
             s1.close()
             s2.close()
 
-    def test_client_import_cookies_and_ensure_skips_cas_when_portal_ready(self):
+    def test_client_import_cookies_and_ensure_restores_session(self):
         state = {}
-        user = {"username": "20260001", "password": "pwd"}
+        user = {"username": "20260001"}
         c1 = Client(user, state)
         c1.import_cookies([
             {"name": auth.PORTAL_COOKIE, "value": "valid-portal-cookie", "domain": ".uestc.edu.cn", "path": "/"},
         ])
         self.assertIn("20260001", state.get("sessions", {}))
 
-        # 新建 Client 恢复缓存时，因已有门户会话 Cookie，ensure() 直接返回不重新登录 CAS
         c2 = Client(user, state)
         session = c2.ensure()
         self.assertTrue(auth.portal_ready(session))
+
+    def test_client_ensure_without_session_raises_login_required(self):
+        c = Client({"username": "20260001"}, {})
+        with self.assertRaises(LoginRequired):
+            c.ensure()
+
+    def test_client_balance_silent_renews_on_portal_expiry(self):
+        state = {}
+        user = {"username": "20260001"}
+        c = Client(user, state)
+        c.import_cookies([
+            {"name": auth.PORTAL_COOKIE, "value": "old-cookie", "domain": ".uestc.edu.cn", "path": "/"},
+            {"name": "CASTGC", "value": "TGT-valid", "domain": "idas.uestc.edu.cn", "path": "/authserver"},
+        ])
+
+        expected = {"balance": 32.5, "kwh": 50.0, "room": "A-1", "meter": "M1"}
+        with patch("uestc_energy.core.api.query", side_effect=[api.SessionExpired("expired"), expected]) as mock_q, \
+             patch("uestc_energy.core.auth.refresh_portal", return_value=True) as mock_refresh:
+            res = c.balance()
+
+        self.assertEqual(res, expected)
+        self.assertEqual(mock_q.call_count, 2)
+        mock_refresh.assert_called_once()
+        self.assertIn("20260001", state.get("sessions", {}))
+
+    def test_client_balance_drops_session_and_raises_when_silent_renew_fails(self):
+        state = {}
+        user = {"username": "20260001"}
+        c = Client(user, state)
+        c.import_cookies([
+            {"name": auth.PORTAL_COOKIE, "value": "old-cookie", "domain": ".uestc.edu.cn", "path": "/"},
+        ])
+
+        with patch("uestc_energy.core.api.query", side_effect=api.SessionExpired("expired")), \
+             patch("uestc_energy.core.auth.refresh_portal", return_value=False):
+            with self.assertRaises(LoginRequired):
+                c.balance()
+
+        self.assertNotIn("20260001", state.get("sessions", {}))
 
 
 if __name__ == "__main__":
