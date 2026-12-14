@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "uestc-energyfy"
+name = "uestc-energy-monitor"
 version = "0.2.0"
 description = "电子科技大学「云中成电」宿舍电费监控：系统托盘 + 本地 Web 面板 + 历史趋势分析 + 一键系统定时任务"
 readme = "README.md"

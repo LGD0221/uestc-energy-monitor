@@ -12,9 +12,9 @@ from typing import Any
 
 from ..storage import config
 
-TASK_NAME = "UESTC-Energyfy"
-CRON_MARKER = "# UESTC-Energyfy"
-MAC_LABEL = "com.uestc.energyfy"
+TASK_NAME = "uestc-energy-monitor"
+CRON_MARKER = "# uestc-energy-monitor"
+MAC_LABEL = "com.uestc.energy-monitor"
 
 
 def _win_creationflags() -> int:

@@ -1,5 +1,8 @@
 # UESTC 电费监控
 
+> [!NOTE]
+> 本项目基于 [@richard297779](https://github.com/richard297779) 的原项目 [richard297779/UESTC-Energyfy](https://github.com/richard297779/UESTC-Energyfy) 重构，保留原始提交历史与 MIT 许可。
+
 电子科技大学「云中成电」宿舍电费监控：定时查询寝室剩余电费与电量，低于阈值时通过 Server酱或 QQ 邮件提醒，避免欠费自动断电。
 
 采用 **系统托盘 + 本地 Web 面板 + SQLite 历史分析** 的轻量架构，既支持托盘常驻倒计时，也支持在面板内 **一键注册系统定时任务（零后台常驻）**。
@@ -58,7 +61,7 @@
 ## 项目目录结构
 
 ```text
-UESTC-Energyfy/
+uestc-energy-monitor/
 ├── main.py                      # 程序入口（自动挂载 src/，支持 GUI/托盘 与 CLI）
 ├── config.json                  # 用户配置（保留在根目录，方便查看与编辑）
 ├── pyproject.toml               # 项目元数据、src 包配置与 ruff 规范
@@ -155,6 +158,17 @@ python -m PyInstaller --noconfirm --onedir --console --name uestc-energy --paths
 ## 免责
 
 仅用于查询自己的宿舍电费。请勿用于批量扫描或他人账号。
+
+## 致谢（Credits）
+
+本项目的核心认证与电费查询链路来自 [@richard297779](https://github.com/richard297779) 创建并维护的 [richard297779/UESTC-Energyfy](https://github.com/richard297779/UESTC-Energyfy)（`v0.1.0` – `v0.1.4`）：
+
+- **统一身份认证与指纹复用**：打通 CAS 自动登录流程，并支持通过 `MULTIFACTOR_BROWSER_FINGERPRINT` 跳过二次短信验证
+- **电费接口与异常兼容**：对接「云中成电」`/site/bedroom` 接口，处理带签名的降级代理响应、门户住宿数据短时缺失重试以及业务错误提示
+- **告警与本地机密存储**：实现 Server酱与 QQ 邮件双渠道推送、重复提醒冷却，以及 Windows DPAPI 加密和 `0600` 文件权限收紧
+- **桌面端原型与自动打包**：搭建初始 Tkinter 界面、CLI 子命令及 Windows / Linux 双平台 PyInstaller 构建发布流水线
+
+`v0.2.0` 在上述基础上重构为 `src/` 包结构，补充了本地 Web 面板、系统托盘、CDP 浏览器登录捕获、SQLite 历史趋势分析与跨平台系统定时任务。
 
 ## 许可证
 

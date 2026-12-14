@@ -16,7 +16,7 @@ class SchedulerTests(unittest.TestCase):
         query_res = subprocess.CompletedProcess(
             args=[],
             returncode=0,
-            stdout="TaskName: \\UESTC-Energyfy\nNext Run Time: 2026/12/14 19:00:00\n",
+            stdout="TaskName: \\uestc-energy-monitor\nNext Run Time: 2026/12/14 19:00:00\n",
             stderr="",
         )
         with patch("uestc_energy.runtime.scheduler.subprocess.run", side_effect=[create_res, query_res]) as mock_run:
