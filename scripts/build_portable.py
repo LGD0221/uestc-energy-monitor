@@ -113,15 +113,17 @@ def _copy_app(repo_root: Path, app_dir: Path) -> None:
 def _compile_launcher(repo_root: Path, output_exe: Path) -> None:
     csc = _find_csc()
     launcher_src = repo_root / "scripts" / "launcher.cs"
+    icon_path = repo_root / "src" / "uestc_energy" / "web" / "static" / "icon.ico"
     cmd = [
         str(csc),
         "/nologo",
         "/target:exe",
         "/platform:x64",
         "/optimize+",
-        f"/out:{output_exe}",
-        str(launcher_src),
     ]
+    if icon_path.is_file():
+        cmd.append(f"/win32icon:{icon_path}")
+    cmd.extend([f"/out:{output_exe}", str(launcher_src)])
     print(f"Compiling launcher with {csc} ...")
     subprocess.run(cmd, check=True)
 

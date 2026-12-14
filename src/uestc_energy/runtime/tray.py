@@ -2,17 +2,24 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 import webbrowser
 from typing import Any, Callable
+
+_ICON_PNG_PATH = Path(__file__).resolve().parent.parent / "web" / "static" / "icon.png"
 
 
 def _create_icon_image():
     from PIL import Image, ImageDraw
 
+    if _ICON_PNG_PATH.is_file():
+        with Image.open(_ICON_PNG_PATH) as src:
+            return src.convert("RGBA").copy()
+
     size = 64
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
-    # 圆角成电蓝底 (#00379B) + 成电橙闪电 (#F08300)
+    # 兜底：圆角成电蓝底 (#00379B) + 成电橙闪电 (#F08300)
     draw.rounded_rectangle((4, 4, size - 4, size - 4), radius=14, fill=(0, 55, 155, 255))
     bolt = [(36, 12), (18, 35), (31, 35), (27, 52), (46, 28), (33, 28)]
     draw.polygon(bolt, fill=(240, 131, 0, 255))
