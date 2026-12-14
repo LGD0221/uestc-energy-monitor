@@ -424,24 +424,73 @@ class AppRuntime:
         return {"ok": True}
 
     # ---------- 通知渠道 ----------
+    @staticmethod
+    def _build_channel_dict(
+        ch_type: str,
+        tag: str,
+        enabled: bool,
+        payload: dict[str, Any],
+        existing: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        if ch_type not in notify.SENDERS:
+            raise ValueError(f"不支持的通知渠道类型：{ch_type}")
+        prev = existing or {}
+        channel: dict[str, Any] = {"tag": tag, "type": ch_type, "enabled": enabled}
+        if ch_type == "serverchan":
+            new_key = str(payload.get("sendKey") or "").strip()
+            channel["sendKey"] = new_key if new_key else str(prev.get("sendKey") or "")
+        elif ch_type == "pushplus":
+            new_token = str(payload.get("token") or "").strip()
+            channel["token"] = new_token if new_token else str(prev.get("token") or "")
+            topic = str(payload["topic"] if "topic" in payload else (prev.get("topic") or "")).strip()
+            if topic:
+                channel["topic"] = topic
+        elif ch_type == "wecom":
+            new_url = str(payload.get("webhookUrl") or "").strip()
+            channel["webhookUrl"] = new_url if new_url else str(prev.get("webhookUrl") or "")
+        elif ch_type == "webhook":
+            new_url = str(payload.get("webhookUrl") or "").strip()
+            channel["webhookUrl"] = new_url if new_url else str(prev.get("webhookUrl") or "")
+            method = str(payload.get("method") or prev.get("method") or "POST").strip().upper()
+            if method not in {"POST", "PUT"}:
+                raise ValueError("Webhook 请求方法仅支持 POST 或 PUT")
+            channel["method"] = method
+            new_headers = str(payload.get("headers") or "").strip()
+            headers_val = new_headers if new_headers else str(prev.get("headers") or "")
+            if headers_val:
+                try:
+                    parsed = json.loads(headers_val)
+                except ValueError as exc:
+                    raise ValueError(f"Webhook 请求头 JSON 格式错误：{exc}")
+                if not isinstance(parsed, dict):
+                    raise ValueError("Webhook 请求头必须为 JSON 对象")
+                channel["headers"] = headers_val
+            tpl_val = str(
+                payload["bodyTemplate"] if "bodyTemplate" in payload else (prev.get("bodyTemplate") or "")
+            ).strip()
+            if tpl_val:
+                try:
+                    json.loads(tpl_val)
+                except ValueError as exc:
+                    raise ValueError(f"Webhook 请求体模板 JSON 格式错误：{exc}")
+                channel["bodyTemplate"] = tpl_val
+        else:
+            channel["smtpHost"] = str(payload.get("smtpHost") or prev.get("smtpHost") or "smtp.qq.com").strip()
+            channel["smtpPort"] = int(payload.get("smtpPort") or prev.get("smtpPort") or 465)
+            channel["username"] = str(
+                payload["username"] if "username" in payload else (prev.get("username") or "")
+            ).strip()
+            new_auth = str(payload.get("authCode") or "").strip()
+            channel["authCode"] = new_auth if new_auth else str(prev.get("authCode") or "")
+            channel["to"] = str(payload["to"] if "to" in payload else (prev.get("to") or "")).strip()
+        return channel
+
     def add_channel(self, payload: dict[str, Any]) -> dict[str, Any]:
         tag = str(payload.get("tag") or "").strip()
         if not tag:
             raise ValueError("渠道标签不能为空")
         ch_type = str(payload.get("type") or "serverchan").strip()
-        channel: dict[str, Any] = {
-            "tag": tag,
-            "type": ch_type,
-            "enabled": bool(payload.get("enabled", True)),
-        }
-        if ch_type == "serverchan":
-            channel["sendKey"] = str(payload.get("sendKey") or "").strip()
-        else:
-            channel["smtpHost"] = str(payload.get("smtpHost") or "smtp.qq.com").strip()
-            channel["smtpPort"] = int(payload.get("smtpPort") or 465)
-            channel["username"] = str(payload.get("username") or "").strip()
-            channel["authCode"] = str(payload.get("authCode") or "").strip()
-            channel["to"] = str(payload.get("to") or "").strip()
+        channel = self._build_channel_dict(ch_type, tag, bool(payload.get("enabled", True)), payload)
         with self._cfg_lock:
             self._reload_cfg_locked()
             self._cfg.setdefault("channels", []).append(channel)
@@ -462,25 +511,13 @@ class AppRuntime:
             if not tag:
                 raise ValueError("渠道标签不能为空")
             ch_type = str(payload.get("type") or existing.get("type") or "serverchan").strip()
-            updated: dict[str, Any] = {
-                "tag": tag,
-                "type": ch_type,
-                "enabled": bool(payload.get("enabled", existing.get("enabled", True))),
-            }
-            if ch_type == "serverchan":
-                new_key = str(payload.get("sendKey") or "").strip()
-                updated["sendKey"] = new_key if new_key else str(existing.get("sendKey") or "")
-            else:
-                updated["smtpHost"] = str(payload.get("smtpHost") or existing.get("smtpHost") or "smtp.qq.com").strip()
-                updated["smtpPort"] = int(payload.get("smtpPort") or existing.get("smtpPort") or 465)
-                updated["username"] = str(
-                    payload["username"] if "username" in payload else (existing.get("username") or "")
-                ).strip()
-                new_auth = str(payload.get("authCode") or "").strip()
-                updated["authCode"] = new_auth if new_auth else str(existing.get("authCode") or "")
-                updated["to"] = str(
-                    payload["to"] if "to" in payload else (existing.get("to") or "")
-                ).strip()
+            updated = self._build_channel_dict(
+                ch_type,
+                tag,
+                bool(payload.get("enabled", existing.get("enabled", True))),
+                payload,
+                existing=existing,
+            )
             channels[index] = updated
             config.save(self._cfg)
             masked = config.mask_config(self._cfg)

@@ -302,6 +302,14 @@ function renderUsers() {
     .join("");
 }
 
+const CHANNEL_TYPE_LABELS = {
+  serverchan: "Server酱",
+  pushplus: "PushPlus",
+  wecom: "企业微信机器人",
+  webhook: "通用 Webhook",
+  email: "SMTP 邮件",
+};
+
 function renderChannels() {
   const tbody = document.getElementById("channelBody");
   const channels = (state.config && state.config.channels) || [];
@@ -313,7 +321,7 @@ function renderChannels() {
     .map(
       (ch, idx) => `<tr>
         <td>${escapeHtml(ch.tag)}</td>
-        <td>${escapeHtml(ch.type)}</td>
+        <td>${escapeHtml(CHANNEL_TYPE_LABELS[ch.type] || ch.type)}</td>
         <td>
           <label class="switch-wrap" title="切换启用状态">
             <span class="switch">
@@ -392,9 +400,12 @@ window.deleteUser = async function (idx) {
 
 // ---------- 交互：渠道 CRUD ----------
 function toggleChannelTypeFields() {
-  const isEmail = document.getElementById("cType").value === "email";
-  document.getElementById("cServerChanFields").style.display = isEmail ? "none" : "flex";
-  document.getElementById("cEmailFields").style.display = isEmail ? "flex" : "none";
+  const type = document.getElementById("cType").value;
+  document.getElementById("cServerChanFields").style.display = type === "serverchan" ? "flex" : "none";
+  document.getElementById("cPushPlusFields").style.display = type === "pushplus" ? "flex" : "none";
+  document.getElementById("cWeComFields").style.display = type === "wecom" ? "flex" : "none";
+  document.getElementById("cWebhookFields").style.display = type === "webhook" ? "flex" : "none";
+  document.getElementById("cEmailFields").style.display = type === "email" ? "flex" : "none";
 }
 document.getElementById("cType").onchange = toggleChannelTypeFields;
 
@@ -406,6 +417,13 @@ window.openChannelModal = function (idx = null) {
   document.getElementById("cTag").value = ch.tag || "";
   document.getElementById("cType").value = ch.type || "serverchan";
   document.getElementById("cSendKey").value = "";
+  document.getElementById("cPushPlusToken").value = "";
+  document.getElementById("cPushPlusTopic").value = ch.topic || "";
+  document.getElementById("cWeComUrl").value = "";
+  document.getElementById("cWebhookUrl").value = "";
+  document.getElementById("cWebhookMethod").value = ch.method || "POST";
+  document.getElementById("cWebhookHeaders").value = "";
+  document.getElementById("cWebhookBodyTemplate").value = ch.bodyTemplate || "";
   document.getElementById("cUsername").value = ch.username || "";
   document.getElementById("cAuthCode").value = "";
   document.getElementById("cTo").value = ch.to || "";
@@ -418,17 +436,31 @@ window.openChannelModal = function (idx = null) {
 
 document.getElementById("btnAddChannel").onclick = () => openChannelModal(null);
 document.getElementById("btnSaveChannel").onclick = async () => {
+  const chType = document.getElementById("cType").value;
   const payload = {
     tag: document.getElementById("cTag").value.trim(),
-    type: document.getElementById("cType").value,
-    sendKey: document.getElementById("cSendKey").value.trim(),
-    username: document.getElementById("cUsername").value.trim(),
-    authCode: document.getElementById("cAuthCode").value.trim(),
-    to: document.getElementById("cTo").value.trim(),
-    smtpHost: document.getElementById("cHost").value.trim(),
-    smtpPort: document.getElementById("cPort").value.trim(),
+    type: chType,
     enabled: document.getElementById("cEnabled").checked,
   };
+  if (chType === "serverchan") {
+    payload.sendKey = document.getElementById("cSendKey").value.trim();
+  } else if (chType === "pushplus") {
+    payload.token = document.getElementById("cPushPlusToken").value.trim();
+    payload.topic = document.getElementById("cPushPlusTopic").value.trim();
+  } else if (chType === "wecom") {
+    payload.webhookUrl = document.getElementById("cWeComUrl").value.trim();
+  } else if (chType === "webhook") {
+    payload.webhookUrl = document.getElementById("cWebhookUrl").value.trim();
+    payload.method = document.getElementById("cWebhookMethod").value;
+    payload.headers = document.getElementById("cWebhookHeaders").value.trim();
+    payload.bodyTemplate = document.getElementById("cWebhookBodyTemplate").value.trim();
+  } else {
+    payload.username = document.getElementById("cUsername").value.trim();
+    payload.authCode = document.getElementById("cAuthCode").value.trim();
+    payload.to = document.getElementById("cTo").value.trim();
+    payload.smtpHost = document.getElementById("cHost").value.trim();
+    payload.smtpPort = document.getElementById("cPort").value.trim();
+  }
   try {
     const res =
       editChannelIdx === null
@@ -452,6 +484,9 @@ window.toggleChannelEnabled = async function (idx, enabled) {
       tag: ch.tag,
       type: ch.type,
       enabled: !!enabled,
+      topic: ch.topic,
+      method: ch.method,
+      bodyTemplate: ch.bodyTemplate,
       smtpHost: ch.smtpHost,
       smtpPort: ch.smtpPort,
       username: ch.username,

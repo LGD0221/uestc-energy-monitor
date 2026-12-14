@@ -62,6 +62,12 @@ class ChannelConfig:
     username: str = ""
     auth_code: str = ""
     to: str = ""
+    token: str = ""
+    topic: str = ""
+    webhook_url: str = ""
+    method: str = "POST"
+    headers: str = ""
+    body_template: str = ""
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> ChannelConfig:
@@ -71,6 +77,9 @@ class ChannelConfig:
             smtp_port = int(port_raw) if port_raw not in (None, "") else 465
         except (TypeError, ValueError):
             smtp_port = 465
+        method = str(raw.get("method") or "POST").strip().upper()
+        if method not in {"POST", "PUT"}:
+            method = "POST"
         return cls(
             tag=str(raw.get("tag") or "").strip(),
             type=ch_type,
@@ -81,6 +90,12 @@ class ChannelConfig:
             username=str(raw.get("username") or "").strip(),
             auth_code=str(raw.get("authCode") or "").strip(),
             to=str(raw.get("to") or "").strip(),
+            token=str(raw.get("token") or "").strip(),
+            topic=str(raw.get("topic") or "").strip(),
+            webhook_url=str(raw.get("webhookUrl") or "").strip(),
+            method=method,
+            headers=str(raw.get("headers") or "").strip(),
+            body_template=str(raw.get("bodyTemplate") or "").strip(),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -91,6 +106,19 @@ class ChannelConfig:
         }
         if self.type == "serverchan":
             out["sendKey"] = self.send_key
+        elif self.type == "pushplus":
+            out["token"] = self.token
+            if self.topic:
+                out["topic"] = self.topic
+        elif self.type == "wecom":
+            out["webhookUrl"] = self.webhook_url
+        elif self.type == "webhook":
+            out["webhookUrl"] = self.webhook_url
+            out["method"] = self.method or "POST"
+            if self.headers:
+                out["headers"] = self.headers
+            if self.body_template:
+                out["bodyTemplate"] = self.body_template
         else:
             out["smtpHost"] = self.smtp_host or "smtp.qq.com"
             out["smtpPort"] = self.smtp_port or 465

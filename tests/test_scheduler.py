@@ -24,21 +24,39 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(cmd, [str(pythonw), str(main_py), "check"])
 
     def test_windows_enable_and_status(self):
-        create_res = subprocess.CompletedProcess(args=[], returncode=0, stdout="SUCCESS", stderr="")
-        query_res = subprocess.CompletedProcess(
-            args=[],
-            returncode=0,
-            stdout="TaskName: \\uestc-energy-monitor\nNext Run Time: 2026/12/14 19:00:00\n",
-            stderr="",
-        )
-        with patch("uestc_energy.runtime.scheduler.subprocess.run", side_effect=[create_res, query_res]) as mock_run:
+        captured_xml = []
+
+        def fake_run(cmd, **kwargs):
+            if cmd[:2] == ["schtasks", "/Create"]:
+                xml_idx = cmd.index("/XML") + 1
+                captured_xml.append(Path(cmd[xml_idx]).read_text(encoding="utf-16"))
+                return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="SUCCESS", stderr="")
+            return subprocess.CompletedProcess(
+                args=cmd,
+                returncode=0,
+                stdout="TaskName: \\uestc-energy-monitor\nNext Run Time: 2026/12/14 19:00:00\n",
+                stderr="",
+            )
+
+        with patch("uestc_energy.runtime.scheduler.subprocess.run", side_effect=fake_run) as mock_run:
             info = scheduler._win_enable(30)
 
         self.assertTrue(info["enabled"])
         self.assertEqual(mock_run.call_count, 2)
         create_cmd = mock_run.call_args_list[0].args[0]
-        self.assertEqual(create_cmd[:6], ["schtasks", "/Create", "/SC", "MINUTE", "/MO", "30"])
-        self.assertIn(scheduler.TASK_NAME, create_cmd)
+        self.assertEqual(create_cmd[:4], ["schtasks", "/Create", "/TN", scheduler.TASK_NAME])
+        self.assertIn("/XML", create_cmd)
+        self.assertIn("/F", create_cmd)
+        # 临时 XML 文件应在注册完成后自动清理
+        xml_path = Path(create_cmd[create_cmd.index("/XML") + 1])
+        self.assertFalse(xml_path.exists())
+        self.assertEqual(len(captured_xml), 1)
+        xml = captured_xml[0]
+        self.assertIn("<Interval>PT30M</Interval>", xml)
+        self.assertIn("<StartWhenAvailable>true</StartWhenAvailable>", xml)
+        self.assertIn("<RunOnlyIfNetworkAvailable>true</RunOnlyIfNetworkAvailable>", xml)
+        self.assertIn("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>", xml)
+        self.assertIn("<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>", xml)
 
     def test_windows_disable(self):
         delete_res = subprocess.CompletedProcess(args=[], returncode=0, stdout="SUCCESS", stderr="")
@@ -87,31 +105,40 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(checked_users, ["u_enabled"])
 
     def test_windows_enable_hourly_and_daily_overwrite_same_task(self):
-        create_res = subprocess.CompletedProcess(args=[], returncode=0, stdout="SUCCESS", stderr="")
-        query_res = subprocess.CompletedProcess(
-            args=[],
-            returncode=0,
-            stdout="TaskName: \\uestc-energy-monitor\nNext Run Time: 2026/12/14 19:00:00\n",
-            stderr="",
-        )
-        with patch("uestc_energy.runtime.scheduler.subprocess.run", side_effect=[create_res, query_res]) as mock_run:
+        captured_xml = []
+
+        def fake_run(cmd, **kwargs):
+            if cmd[:2] == ["schtasks", "/Create"]:
+                xml_idx = cmd.index("/XML") + 1
+                captured_xml.append(Path(cmd[xml_idx]).read_text(encoding="utf-16"))
+                return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="SUCCESS", stderr="")
+            return subprocess.CompletedProcess(
+                args=cmd,
+                returncode=0,
+                stdout="TaskName: \\uestc-energy-monitor\nNext Run Time: 2026/12/14 19:00:00\n",
+                stderr="",
+            )
+
+        with patch("uestc_energy.runtime.scheduler.subprocess.run", side_effect=fake_run) as mock_run:
             info = scheduler._win_enable(6, "hour")
         self.assertTrue(info["enabled"])
         self.assertEqual(info["unit"], "hour")
         self.assertEqual(info["interval"], 6)
         create_cmd = mock_run.call_args_list[0].args[0]
-        self.assertEqual(create_cmd[:6], ["schtasks", "/Create", "/SC", "HOURLY", "/MO", "6"])
+        self.assertEqual(create_cmd[:4], ["schtasks", "/Create", "/TN", scheduler.TASK_NAME])
+        self.assertIn("/XML", create_cmd)
         self.assertIn("/F", create_cmd)
-        self.assertIn(scheduler.TASK_NAME, create_cmd)
+        self.assertIn("<Interval>PT6H</Interval>", captured_xml[-1])
 
-        with patch("uestc_energy.runtime.scheduler.subprocess.run", side_effect=[create_res, query_res]) as mock_run:
+        with patch("uestc_energy.runtime.scheduler.subprocess.run", side_effect=fake_run) as mock_run:
             info = scheduler._win_enable(2, "day")
         self.assertEqual(info["unit"], "day")
         self.assertEqual(info["interval"], 2)
         create_cmd = mock_run.call_args_list[0].args[0]
-        self.assertEqual(create_cmd[:6], ["schtasks", "/Create", "/SC", "DAILY", "/MO", "2"])
+        self.assertEqual(create_cmd[:4], ["schtasks", "/Create", "/TN", scheduler.TASK_NAME])
+        self.assertIn("/XML", create_cmd)
         self.assertIn("/F", create_cmd)
-        self.assertIn(scheduler.TASK_NAME, create_cmd)
+        self.assertIn("<DaysInterval>2</DaysInterval>", captured_xml[-1])
 
     def test_cli_schedule_enable_uses_schedule_interval(self):
         from uestc_energy.runtime import cli

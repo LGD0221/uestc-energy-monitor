@@ -67,6 +67,7 @@ def tighten(path: str) -> None:
                 ["icacls", path, "/inheritance:r", "/grant:r", user + ":F"],
                 capture_output=True,
                 timeout=10,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
     except Exception:
         pass

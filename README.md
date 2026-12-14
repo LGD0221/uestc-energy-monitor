@@ -22,10 +22,10 @@
   - 自动识别并剔除充值跳变，展示带阈值虚线与充值绿点标记的趋势折线图、近 14 日每日消耗柱状图，估算近 7 日日均耗电、预计可用天数与预计触发告警天数，并支持导出 UTF-8 BOM CSV。
 - **双模式定时监控**
   - **托盘常驻模式**：按间隔在后台持续倒计时轮询。
-  - **零常驻模式（系统定时任务）**：一键注册/取消 Windows 计划任务（`schtasks`），关闭程序后依然按间隔静默查询与推送。
+  - **零常驻模式（系统定时任务）**：一键注册/取消 Windows 计划任务（支持按分钟 / 小时 / 天配置单一任务，通过任务 XML 默认开启「错过自动补执行」「仅在网络连接可用时启动」「电池供电可用」与无黑框静默执行），关闭程序后依然按间隔自动查询与推送。
 - **多渠道告警与本地安全存储**
-  - 内置 **Server酱**（自动适配 `SCT...` 与 `sctp...t` 接口）与 **通用 SMTP 邮件**（默认附带 QQ 邮箱模板，支持 SSL/STARTTLS 与逗号分隔多收件人）。
-  - SendKey、SMTP 授权码及会话 Cookie 通过 Windows DPAPI 加密并收紧文件 ACL。
+  - 内置 5 种通知渠道：**Server酱**（自动适配 `SCT...` 与 `sctp...t` 接口）、**PushPlus 推送加**（支持个人与群组编码）、**企业微信群机器人**（支持完整 Webhook URL 或仅填 `key`）、**通用 Webhook**（支持 `POST`/`PUT`、自定义请求头与 `{title}`/`{body}` JSON 模板）以及 **通用 SMTP 邮件**（默认附带 QQ 邮箱模板，支持 SSL/STARTTLS 与逗号分隔多收件人）。
+  - SendKey、PushPlus Token、Webhook URL、自定义请求头、SMTP 授权码及会话 Cookie 均通过 Windows DPAPI 加密并收紧文件 ACL。
   - 本地 Web 服务仅监听 `127.0.0.1`，启用 `Host` 校验（`127.0.0.1` / `localhost`）与随机会话令牌（`X-Session-Token` / `?token=`），接口返回的敏感字段全程脱敏。
 
 ---
@@ -53,11 +53,15 @@
 
 ### 3. 配置通知渠道
 
-1. 在 **「通知渠道」** 卡片编辑默认的 `serverchan` 渠道，填入 Server酱 SendKey（`SCT...` 或 `sctp...t` 均可）并保存。
-2. 如需邮件通知，可启用预设的 `qqmail` 渠道或点击 **「+ 添加渠道」** 新建 `SMTP 邮件` 渠道：
-   - **QQ 邮箱示例**：`smtpHost` 填 `smtp.qq.com`、`smtpPort` 填 `465`（SSL）、`username` 填发件邮箱、`authCode` 填在 QQ 邮箱「设置 → 账号」中生成的 SMTP 授权码。
-   - **其他 SMTP / 多收件人**：可修改任意 `smtpHost` 与 `smtpPort`（非 `465` 端口自动走 STARTTLS）；`to` 留空默认发给自己，填多个邮箱时用逗号分隔。
-3. 点击 **「测试推送」**，确认收到自检消息。
+1. 首次启动默认预置了一个未启用的 `qqmail`（QQ 邮箱）渠道；在 **「通知渠道」** 卡片编辑并启用它，或点击 **「+ 添加渠道」** 新建以下任一类型：
+   - **Server酱 (`serverchan`)**：填入 SendKey（`SCT...` 或 `sctp...t` 均可）。
+   - **PushPlus 推送加 (`pushplus`)**：填入 Token；如需同时通知宿舍群，可额外填写群组编码 `topic`。
+   - **企业微信群机器人 (`wecom`)**：填入群机器人的完整 Webhook URL 或仅填 `key`。
+   - **通用 Webhook (`webhook`)**：填入目标 URL，可选设置 `POST` / `PUT`、自定义请求头 JSON 与请求体 JSON 模板（支持 `{title}` 和 `{body}` 占位符，留空默认发送 `{"title", "body", "content", "text"}`）。
+   - **SMTP 邮件 (`email`)**：
+     - **QQ 邮箱示例**：`smtpHost` 填 `smtp.qq.com`、`smtpPort` 填 `465`（SSL）、`username` 填发件邮箱、`authCode` 填在 QQ 邮箱「设置 → 账号」中生成的 SMTP 授权码。
+     - **其他 SMTP / 多收件人**：可修改任意 `smtpHost` 与 `smtpPort`（非 `465` 端口自动走 STARTTLS）；`to` 留空默认发给自己，填多个邮箱时用逗号分隔。
+2. 点击 **「测试推送」**，确认收到自检消息。
 
 ### 4. 选择监控方式
 
@@ -92,7 +96,7 @@ python main.py check [学号/备注...]          # 查询一次电费并记录�
 python main.py login [学号/备注...]          # 弹出浏览器完成登录并保存会话
 python main.py run                          # 前台持续轮询
 python main.py notify                       # 向所有已启用的通知渠道发送自检消息
-python main.py schedule [status|enable|disable]       # 查看、启用或取消系统定时任务（默认 status）
+python main.py schedule [status|enable [间隔] [minute|hour|day]|disable]  # 管理本机系统定时任务（默认 status）
 python main.py version                      # 查看版本号（亦支持 --version / -V）
 python main.py help                         # 查看命令行帮助（亦支持 -h / --help）
 ```
@@ -117,7 +121,7 @@ python main.py dev
 运行编译检查与单元测试：
 
 ```bash
-python -m compileall -q src/uestc_energy main.py
+python -m compileall -q src/uestc_energy main.py scripts/build_portable.py
 python -m unittest discover -t . -s tests -v
 ```
 
@@ -135,9 +139,9 @@ python scripts/build_portable.py --zip
 
 `config.json` 与 `data/` 均位于程序同级目录（打包版为可执行文件所在目录；源码运行为仓库根目录）。迁移机器时可整个文件夹打包拷贝（Windows 下 DPAPI 加密字段换机后需重新填写一次密码/秘钥）。
 
-- **全局配置**：`intervalMinutes`（默认 `30`，最小 `1`）、`thresholdYuan`（默认 `10.0`）、`repeatNotifyHours`（默认 `12`，设为 `0` 表示每次超阈值均告警）、`channelTags`（默认 `[]`，全局默认推送渠道标签列表）。
+- **全局配置**：`intervalMinutes`（应用内轮询间隔，默认 `30`，最小 `1`）、`scheduleUnit`（定时任务单位：`minute` / `hour` / `day`，默认 `minute`）、`scheduleInterval`（定时任务间隔，默认 `30`）、`thresholdYuan`（默认 `10.0`）、`repeatNotifyHours`（默认 `12`，设为 `0` 表示每次超阈值均告警）、`channelTags`（默认 `[]`，全局默认推送渠道标签列表）。
 - **用户项（`users[]`）**：`name`、`username`、`enabled`（默认 `true`），以及可选覆盖项 `thresholdYuan`、`channelTags`（旧配置中的 `password` / `fingerprint` 字段会被自动忽略）。
-- **渠道项（`channels[]`）**：通用字段 `tag`、`type`（`serverchan` / `email`）、`enabled`；`serverchan` 使用 `sendKey`；`email` 使用 `smtpHost`（默认 `smtp.qq.com`）、`smtpPort`（默认 `465`）、`username`、`authCode`、`to`。
+- **渠道项（`channels[]`）**：通用字段 `tag`、`type`（`serverchan` / `pushplus` / `wecom` / `webhook` / `email`）、`enabled`；各类型专属字段为：`serverchan`（`sendKey`）、`pushplus`（`token`、可选 `topic`）、`wecom`（`webhookUrl`）、`webhook`（`webhookUrl`、`method`、可选 `headers`、`bodyTemplate`）、`email`（`smtpHost`、`smtpPort`、`username`、`authCode`、`to`）。
 - **运行时数据（`data/`）**：包含最新余额与加密会话快照 `data/state.json`、SQLite 历史库 `data/history.db` 以及日志 `data/logs/app.log`（1 MB × 3 滚动）与 `data/logs/startup.log`。从旧版本升级时，根目录遗留的 `state.json`、`app.log`、`startup.log` 会在首次运行时自动迁移入 `data/`。
 
 ---

@@ -87,6 +87,10 @@ class ModelsAndConfigTests(unittest.TestCase):
         ch = ChannelConfig.from_dict({"tag": "t1", "type": "email"})
         self.assertEqual(ch.smtp_host, "smtp.qq.com")
         self.assertEqual(ch.smtp_port, 465)
+        self.assertEqual(len(config.DEFAULT["channels"]), 1)
+        self.assertEqual(config.DEFAULT["channels"][0]["tag"], "qqmail")
+        self.assertEqual(config.DEFAULT["channels"][0]["type"], "email")
+        self.assertFalse(config.DEFAULT["channels"][0]["enabled"])
 
     def test_schedule_interval_separate_and_clamped(self):
         # 兼容旧字段 scheduleIntervalMinutes
@@ -117,6 +121,21 @@ class ModelsAndConfigTests(unittest.TestCase):
             self.assertTrue(store.reload())
             self.assertEqual(store.data["lastCheckAt"], 200)
             self.assertEqual(store.data["users"]["u1"]["balance"], 8.5)
+
+    def test_secret_tighten_hides_console_window(self):
+        import subprocess
+        from unittest import mock
+        from uestc_energy.storage import secret
+
+        with (
+            mock.patch.object(secret.sys, "platform", "win32"),
+            mock.patch.dict(secret.os.environ, {"USERNAME": "tester"}),
+            mock.patch.object(subprocess, "run") as mock_run,
+        ):
+            secret.tighten("dummy.json")
+            mock_run.assert_called_once()
+            kwargs = mock_run.call_args.kwargs
+            self.assertEqual(kwargs.get("creationflags"), getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
 if __name__ == "__main__":

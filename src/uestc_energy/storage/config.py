@@ -10,6 +10,7 @@ import sys
 import threading
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from . import secret
 from .models import AppConfig
@@ -24,7 +25,6 @@ DEFAULT: dict[str, Any] = {
     "repeatNotifyHours": 12,
     "channelTags": [],
     "channels": [
-        {"tag": "serverchan", "type": "serverchan", "sendKey": "", "enabled": True},
         {
             "tag": "qqmail",
             "type": "email",
@@ -40,7 +40,7 @@ DEFAULT: dict[str, Any] = {
 }
 
 SECRET_FIELDS = {
-    "channels": ("sendKey", "authCode"),
+    "channels": ("sendKey", "authCode", "token", "webhookUrl", "headers"),
 }
 
 
@@ -198,6 +198,17 @@ def mask_secret(value: str, preview_ends: bool = False) -> str:
     return "••••••"
 
 
+def _mask_url(value: str) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    parsed = urlparse(text)
+    if parsed.scheme and parsed.netloc:
+        tail = text[-4:] if len(text) > 12 else ""
+        return f"{parsed.scheme}://{parsed.netloc}/…{tail}"
+    return mask_secret(text, preview_ends=True)
+
+
 def mask_config(cfg: dict[str, Any]) -> dict[str, Any]:
     """生成可供 Web UI 展示的脱敏配置（绝不把明文密码/密钥发给浏览器）。"""
     normalized = AppConfig.from_dict(cfg).to_dict()
@@ -208,10 +219,23 @@ def mask_config(cfg: dict[str, Any]) -> dict[str, Any]:
         item = dict(ch)
         send_key = str(item.pop("sendKey", "") or "")
         auth_code = str(item.pop("authCode", "") or "")
+        token = str(item.pop("token", "") or "")
+        webhook_url = str(item.pop("webhookUrl", "") or "")
+        headers = str(item.pop("headers", "") or "")
         item["hasSendKey"] = bool(send_key)
         item["hasAuthCode"] = bool(auth_code)
-        if item.get("type") == "serverchan":
+        item["hasToken"] = bool(token)
+        item["hasWebhookUrl"] = bool(webhook_url)
+        item["hasHeaders"] = bool(headers)
+        ch_type = item.get("type")
+        if ch_type == "serverchan":
             item["targetPreview"] = mask_secret(send_key, preview_ends=True)
+        elif ch_type == "pushplus":
+            preview = mask_secret(token, preview_ends=True)
+            topic = str(item.get("topic") or "").strip()
+            item["targetPreview"] = f"{preview}（群组 {topic}）" if (preview and topic) else preview
+        elif ch_type in {"wecom", "webhook"}:
+            item["targetPreview"] = _mask_url(webhook_url)
         else:
             item["targetPreview"] = item.get("username") or ""
         channels.append(item)

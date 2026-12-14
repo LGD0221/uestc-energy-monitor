@@ -1,5 +1,6 @@
-"""通知渠道：Server酱 与 SMTP 邮件（QQ 邮箱授权码）。"""
+"""通知渠道：Server酱、SMTP 邮件、PushPlus、企业微信机器人与通用 Webhook。"""
 
+import json
 import re
 import smtplib
 import ssl
@@ -61,7 +62,110 @@ def send_email(channel: dict, title: str, body: str) -> str:
     return "ok"
 
 
-SENDERS = {"serverchan": send_serverchan, "email": send_email}
+def send_pushplus(channel: dict, title: str, body: str) -> str:
+    token = (channel.get("token") or "").strip()
+    if not token:
+        raise ValueError("PushPlus Token 为空")
+    payload = {
+        "token": token,
+        "title": title,
+        "content": body,
+        "template": "txt",
+    }
+    topic = (channel.get("topic") or "").strip()
+    if topic:
+        payload["topic"] = topic
+    resp = requests.post("https://www.pushplus.plus/send", json=payload, timeout=20)
+    try:
+        data = resp.json()
+    except ValueError:
+        raise ValueError("PushPlus 返回非 JSON：" + resp.text[:120])
+    if data.get("code") == 200:
+        return "ok"
+    raise ValueError("PushPlus 推送失败：" + str(data.get("msg") or data)[:160])
+
+
+def send_wecom(channel: dict, title: str, body: str) -> str:
+    raw = (channel.get("webhookUrl") or "").strip()
+    if not raw:
+        raise ValueError("企业微信机器人 Webhook URL 为空")
+    url = raw if raw.startswith(("http://", "https://")) else (
+        "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=" + raw
+    )
+    payload = {
+        "msgtype": "text",
+        "text": {"content": f"{title}\n\n{body}"},
+    }
+    resp = requests.post(url, json=payload, timeout=20)
+    try:
+        data = resp.json()
+    except ValueError:
+        raise ValueError("企业微信返回非 JSON：" + resp.text[:120])
+    if data.get("errcode") == 0:
+        return "ok"
+    raise ValueError("企业微信推送失败：" + str(data.get("errmsg") or data)[:160])
+
+
+def _render_template(obj, title: str, body: str):
+    if isinstance(obj, str):
+        return obj.replace("{title}", title).replace("{body}", body)
+    if isinstance(obj, list):
+        return [_render_template(item, title, body) for item in obj]
+    if isinstance(obj, dict):
+        return {k: _render_template(v, title, body) for k, v in obj.items()}
+    return obj
+
+
+def send_webhook(channel: dict, title: str, body: str) -> str:
+    url = (channel.get("webhookUrl") or "").strip()
+    if not url:
+        raise ValueError("Webhook URL 为空")
+    if not url.startswith(("http://", "https://")):
+        raise ValueError("Webhook URL 必须以 http:// 或 https:// 开头")
+
+    method = (channel.get("method") or "POST").strip().upper()
+    if method not in {"POST", "PUT"}:
+        raise ValueError("Webhook 请求方法仅支持 POST 或 PUT")
+
+    headers = {}
+    raw_headers = (channel.get("headers") or "").strip()
+    if raw_headers:
+        try:
+            parsed_headers = json.loads(raw_headers)
+        except ValueError as exc:
+            raise ValueError(f"Webhook 请求头 JSON 格式错误：{exc}")
+        if not isinstance(parsed_headers, dict):
+            raise ValueError("Webhook 请求头必须为 JSON 对象")
+        headers = {str(k): str(v) for k, v in parsed_headers.items()}
+
+    raw_template = (channel.get("bodyTemplate") or "").strip()
+    if raw_template:
+        try:
+            parsed_tpl = json.loads(raw_template)
+        except ValueError as exc:
+            raise ValueError(f"Webhook 请求体模板 JSON 格式错误：{exc}")
+        payload = _render_template(parsed_tpl, title, body)
+    else:
+        payload = {
+            "title": title,
+            "body": body,
+            "content": body,
+            "text": f"{title}\n{body}",
+        }
+
+    resp = requests.request(method, url, json=payload, headers=headers, timeout=20)
+    if 200 <= resp.status_code < 300:
+        return "ok"
+    raise ValueError(f"Webhook 推送失败（HTTP {resp.status_code}）：{resp.text[:160]}")
+
+
+SENDERS = {
+    "serverchan": send_serverchan,
+    "email": send_email,
+    "pushplus": send_pushplus,
+    "wecom": send_wecom,
+    "webhook": send_webhook,
+}
 
 
 def send(channel: dict, title: str, body: str) -> tuple:

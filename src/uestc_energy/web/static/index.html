@@ -227,11 +227,33 @@
         <label>类型</label>
         <select id="cType">
           <option value="serverchan">Server酱 (serverchan)</option>
+          <option value="pushplus">PushPlus 推送加 (pushplus)</option>
+          <option value="wecom">企业微信群机器人 (wecom)</option>
+          <option value="webhook">通用 Webhook (webhook)</option>
           <option value="email">SMTP 邮件 (email)</option>
         </select>
       </div>
       <div id="cServerChanFields" class="modal-fields" style="margin:0">
         <div class="field"><label>Server酱 SendKey</label><input id="cSendKey" type="password" placeholder="SCT... 或 sctp...t（编辑留空保留原值）"></div>
+      </div>
+      <div id="cPushPlusFields" class="modal-fields" style="margin:0;display:none">
+        <div class="field"><label>PushPlus Token</label><input id="cPushPlusToken" type="password" placeholder="推送加 Token（编辑留空保留原值）"></div>
+        <div class="field"><label>群组编码（可选，留空仅发给自己）</label><input id="cPushPlusTopic" placeholder="如：dorm101"></div>
+      </div>
+      <div id="cWeComFields" class="modal-fields" style="margin:0;display:none">
+        <div class="field"><label>企业微信机器人 Webhook URL 或 Key</label><input id="cWeComUrl" type="password" placeholder="https://qyapi.weixin.qq.com/... 或仅填 key（编辑留空保留原值）"></div>
+      </div>
+      <div id="cWebhookFields" class="modal-fields" style="margin:0;display:none">
+        <div class="field"><label>Webhook URL</label><input id="cWebhookUrl" type="password" placeholder="https://example.com/hook（编辑留空保留原值）"></div>
+        <div class="field">
+          <label>请求方法</label>
+          <select id="cWebhookMethod">
+            <option value="POST">POST</option>
+            <option value="PUT">PUT</option>
+          </select>
+        </div>
+        <div class="field"><label>自定义请求头 JSON（可选，编辑留空保留原值）</label><input id="cWebhookHeaders" type="password" placeholder='如：{"Authorization": "Bearer xxx"}'></div>
+        <div class="field"><label>请求体 JSON 模板（可选，支持 {title} 与 {body}）</label><textarea id="cWebhookBodyTemplate" rows="3" placeholder='留空默认发送 {"title","body","content","text"}'></textarea></div>
       </div>
       <div id="cEmailFields" class="modal-fields" style="margin:0;display:none">
         <div class="field"><label>发件邮箱</label><input id="cUsername" placeholder="如：123456@qq.com"></div>

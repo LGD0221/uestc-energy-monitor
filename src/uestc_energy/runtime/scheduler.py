@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import datetime as _dt
 import locale
+import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
+from xml.sax.saxutils import escape as _xml_escape
 
 from ..storage import config
 
@@ -71,6 +75,101 @@ def _format_win_tr(cmd: list[str]) -> str:
     return " ".join(f'"{part}"' if " " in part else part for part in cmd)
 
 
+def _build_win_task_xml(
+    cmd: list[str],
+    interval: int,
+    unit: str = "minute",
+    start_time: _dt.datetime | None = None,
+    working_dir: str | Path | None = None,
+) -> str:
+    """构造 Windows 计划任务 XML：启用错过自动补执行、仅联网时启动、电池可用。"""
+    val, norm_unit = normalize_schedule(interval, unit)
+    start_dt = (start_time or _dt.datetime.now()).replace(microsecond=0)
+    start_boundary = start_dt.isoformat()
+
+    if norm_unit == "minute":
+        trigger_xml = (
+            "    <TimeTrigger>\n"
+            "      <Repetition>\n"
+            f"        <Interval>PT{val}M</Interval>\n"
+            "        <StopAtDurationEnd>false</StopAtDurationEnd>\n"
+            "      </Repetition>\n"
+            f"      <StartBoundary>{start_boundary}</StartBoundary>\n"
+            "      <Enabled>true</Enabled>\n"
+            "    </TimeTrigger>"
+        )
+    elif norm_unit == "hour":
+        trigger_xml = (
+            "    <TimeTrigger>\n"
+            "      <Repetition>\n"
+            f"        <Interval>PT{val}H</Interval>\n"
+            "        <StopAtDurationEnd>false</StopAtDurationEnd>\n"
+            "      </Repetition>\n"
+            f"      <StartBoundary>{start_boundary}</StartBoundary>\n"
+            "      <Enabled>true</Enabled>\n"
+            "    </TimeTrigger>"
+        )
+    else:
+        trigger_xml = (
+            "    <CalendarTrigger>\n"
+            f"      <StartBoundary>{start_boundary}</StartBoundary>\n"
+            "      <Enabled>true</Enabled>\n"
+            "      <ScheduleByDay>\n"
+            f"        <DaysInterval>{val}</DaysInterval>\n"
+            "      </ScheduleByDay>\n"
+            "    </CalendarTrigger>"
+        )
+
+    command = _xml_escape(cmd[0])
+    arguments = _xml_escape(_format_win_tr(cmd[1:])) if len(cmd) > 1 else ""
+    cwd = _xml_escape(str(working_dir if working_dir is not None else config.app_dir()))
+    args_line = f"      <Arguments>{arguments}</Arguments>\n" if arguments else ""
+
+    return (
+        '<?xml version="1.0" encoding="UTF-16"?>\n'
+        '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">\n'
+        "  <RegistrationInfo>\n"
+        "    <Description>UESTC 电费定时检查（错过自动补执行，仅在网络连接可用时启动）</Description>\n"
+        "  </RegistrationInfo>\n"
+        "  <Triggers>\n"
+        f"{trigger_xml}\n"
+        "  </Triggers>\n"
+        "  <Principals>\n"
+        '    <Principal id="Author">\n'
+        "      <LogonType>InteractiveToken</LogonType>\n"
+        "      <RunLevel>LeastPrivilege</RunLevel>\n"
+        "    </Principal>\n"
+        "  </Principals>\n"
+        "  <Settings>\n"
+        "    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\n"
+        "    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\n"
+        "    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\n"
+        "    <AllowHardTerminate>true</AllowHardTerminate>\n"
+        "    <StartWhenAvailable>true</StartWhenAvailable>\n"
+        "    <RunOnlyIfNetworkAvailable>true</RunOnlyIfNetworkAvailable>\n"
+        "    <IdleSettings>\n"
+        "      <StopOnIdleEnd>false</StopOnIdleEnd>\n"
+        "      <RestartOnIdle>false</RestartOnIdle>\n"
+        "    </IdleSettings>\n"
+        "    <AllowStartOnDemand>true</AllowStartOnDemand>\n"
+        "    <Enabled>true</Enabled>\n"
+        "    <Hidden>false</Hidden>\n"
+        "    <RunOnlyIfIdle>false</RunOnlyIfIdle>\n"
+        "    <WakeToRun>false</WakeToRun>\n"
+        "    <ExecutionTimeLimit>PT1H</ExecutionTimeLimit>\n"
+        "    <Priority>7</Priority>\n"
+        "  </Settings>\n"
+        '  <Actions Context="Author">\n'
+        "    <Exec>\n"
+        f"      <Command>{command}</Command>\n"
+        f"{args_line}"
+        f"      <WorkingDirectory>{cwd}</WorkingDirectory>\n"
+        "    </Exec>\n"
+        "  </Actions>\n"
+        "</Task>\n"
+    )
+
+
 def _win_status() -> dict[str, Any]:
     cmd = build_check_command()
     proc = subprocess.run(
@@ -105,14 +204,31 @@ def _win_status() -> dict[str, Any]:
 
 def _win_enable(interval: int, unit: str = "minute") -> dict[str, Any]:
     val, norm_unit = normalize_schedule(interval, unit)
-    sc, _, _, label = SCHEDULE_SPECS[norm_unit]
-    tr = _format_win_tr(build_check_command())
-    # 固定 TASK_NAME + /F 覆盖注册，保证系统内同时仅存在一个本应用计划任务
-    proc = subprocess.run(
-        ["schtasks", "/Create", "/SC", sc, "/MO", str(val), "/TN", TASK_NAME, "/TR", tr, "/F"],
-        capture_output=True,
-        creationflags=_win_creationflags(),
-    )
+    _, _, _, label = SCHEDULE_SPECS[norm_unit]
+    xml_content = _build_win_task_xml(build_check_command(), val, norm_unit)
+    xml_path = ""
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-16",
+            suffix=".xml",
+            prefix="uestc-energy-task-",
+            delete=False,
+        ) as fh:
+            fh.write(xml_content)
+            xml_path = fh.name
+        # 固定 TASK_NAME + /F 覆盖注册，保证系统内同时仅存在一个本应用计划任务
+        proc = subprocess.run(
+            ["schtasks", "/Create", "/TN", TASK_NAME, "/XML", xml_path, "/F"],
+            capture_output=True,
+            creationflags=_win_creationflags(),
+        )
+    finally:
+        if xml_path:
+            try:
+                os.unlink(xml_path)
+            except OSError:
+                pass
     if proc.returncode != 0:
         err = (_decode(proc.stderr) or _decode(proc.stdout) or "注册失败").strip()
         raise RuntimeError(f"注册 Windows 定时任务失败：{err}")
