@@ -16,13 +16,13 @@ jobs:
           - os: windows-latest
             artifact: uestc-energy-windows
             dist: dist/uestc-energy.exe
-            smoke_onefile: '.\dist\uestc-energy.exe version'
-            smoke_onedir: '.\dist-onedir\uestc-energy\uestc-energy.exe version'
+            smoke_onefile: 'python .github/scripts/smoke_test.py dist/uestc-energy.exe'
+            smoke_onedir: 'python .github/scripts/smoke_test.py dist-onedir/uestc-energy/uestc-energy.exe --onedir'
           - os: ubuntu-latest
             artifact: uestc-energy-linux
             dist: dist/uestc-energy
-            smoke_onefile: './dist/uestc-energy version'
-            smoke_onedir: './dist-onedir/uestc-energy/uestc-energy version'
+            smoke_onefile: 'python .github/scripts/smoke_test.py dist/uestc-energy'
+            smoke_onedir: 'python .github/scripts/smoke_test.py dist-onedir/uestc-energy/uestc-energy --onedir'
 
     runs-on: ${{ matrix.os }}
     steps:
@@ -36,6 +36,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt pyinstaller
+          python -m pip install --no-deps --no-build-isolation -e .
 
       - name: Compile check
         run: python -m compileall -q src/uestc_energy main.py
@@ -50,6 +51,7 @@ jobs:
           --paths src
           --collect-submodules uestc_energy
           --collect-data uestc_energy
+          --add-data "src/uestc_energy/web/static:uestc_energy/web/static"
           main.py
 
       - name: Build folder bundle
@@ -59,7 +61,8 @@ jobs:
           --paths src
           --collect-submodules uestc_energy
           --collect-data uestc_energy
-          --distpath dist-onedir --workpath build-onedir --specpath build-onedir
+          --add-data "src/uestc_energy/web/static:uestc_energy/web/static"
+          --distpath dist-onedir --workpath build-onedir
           main.py
 
       - name: Smoke test executable

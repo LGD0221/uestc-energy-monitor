@@ -136,10 +136,10 @@ python -m unittest discover -t . -s tests -v
 python -m pip install pyinstaller
 
 # 目录模式（推荐）
-python -m PyInstaller --noconfirm --onedir --console --name uestc-energy --paths src --collect-submodules uestc_energy --collect-data uestc_energy main.py
+python -m PyInstaller --noconfirm --onedir --console --name uestc-energy --paths src --collect-submodules uestc_energy --collect-data uestc_energy --add-data "src/uestc_energy/web/static:uestc_energy/web/static" --distpath dist-onedir --workpath build-onedir main.py
 
 # 单文件模式
-python -m PyInstaller --noconfirm --onefile --console --name uestc-energy --paths src --collect-submodules uestc_energy --collect-data uestc_energy main.py
+python -m PyInstaller --noconfirm --onefile --console --name uestc-energy --paths src --collect-submodules uestc_energy --collect-data uestc_energy --add-data "src/uestc_energy/web/static:uestc_energy/web/static" main.py
 ```
 
 推送 `v*` 标签后，GitHub Actions（`.github/workflows/build.yml`）会在 Windows 与 Linux 上自动完成编译检查、单元测试、双形态打包、产物冒烟测试并发布 Release。
