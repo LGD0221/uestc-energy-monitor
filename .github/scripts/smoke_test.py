@@ -51,8 +51,11 @@ def run_smoke(exe_path: Path, is_onedir: bool) -> None:
             encoding="utf-8",
             errors="replace",
             timeout=30,
-            check=True,
         )
+        if ver.returncode != 0:
+            raise AssertionError(
+                f"version exited {ver.returncode}: stdout={ver.stdout!r}, stderr={ver.stderr!r}"
+            )
         expected = f"uestc-energy {__version__}"
         if expected not in (ver.stdout or ""):
             raise AssertionError(f"Expected {expected!r} in version output, got: {ver.stdout!r}")
@@ -67,8 +70,11 @@ def run_smoke(exe_path: Path, is_onedir: bool) -> None:
             encoding="utf-8",
             errors="replace",
             timeout=30,
-            check=True,
         )
+        if help_res.returncode != 0:
+            raise AssertionError(
+                f"help exited {help_res.returncode}: stdout={help_res.stdout!r}, stderr={help_res.stderr!r}"
+            )
         if "uestc-energy" not in (help_res.stdout or ""):
             raise AssertionError(f"Unexpected help output: {help_res.stdout!r}")
 

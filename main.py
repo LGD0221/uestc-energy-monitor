@@ -69,7 +69,18 @@ def _hide_console() -> None:
         pass
 
 
+def _configure_stdio() -> None:
+    """Ensure stdout/stderr never fail with UnicodeEncodeError on non-UTF-8 Windows consoles."""
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
 def main() -> int:
+    _configure_stdio()
     _ensure_src_path()
     argv = sys.argv[1:]
     if argv and argv[0] in {"version", "--version", "-V"}:
