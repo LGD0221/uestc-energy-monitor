@@ -70,3 +70,6 @@ python scripts/build_portable.py --zip
    - Use Python stdlib `unittest` + `unittest.mock`; never make live network calls to UESTC or notification providers.
    - On Windows, always call `log_mod.reset_logging()` in a `finally:` block whenever a test writes logs inside `tempfile.TemporaryDirectory()`, otherwise open file handles cause `PermissionError` on cleanup.
    - Follow `pyproject.toml` ruff settings (`line-length = 110`, rules `E, F, I, W, B`, `E501` ignored).
+7. **Chinese Release Notes & Commit Summaries**:
+   - All GitHub Release notes MUST be written in Simplified Chinese.
+   - Because `.github/scripts/generate_release_notes.py` generates Release notes directly from commit subjects, write Conventional Commit summaries in Simplified Chinese (e.g., `feat(notify): 新增 PushPlus 推送渠道`, `fix(ci): 修复可编辑安装缺少 setuptools 问题`), and verify/edit any published Release notes so no English bullet descriptions remain.

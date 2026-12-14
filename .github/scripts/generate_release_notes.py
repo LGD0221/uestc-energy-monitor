@@ -38,6 +38,31 @@ TYPE_TO_CATEGORY = {
     "style": "其他维护",
 }
 
+SCOPE_LABELS = {
+    "ui": "界面",
+    "web": "界面",
+    "tray": "托盘",
+    "scheduler": "计划任务",
+    "notify": "通知",
+    "auth": "认证",
+    "api": "接口",
+    "cli": "命令行",
+    "storage": "存储",
+    "build": "构建",
+    "ci": "CI",
+    "release": "发布",
+    "startup": "启动",
+    "docs": "文档",
+}
+
+
+def format_scope(raw_scope: str) -> str:
+    if not raw_scope:
+        return ""
+    parts = [part.strip() for part in raw_scope.replace("，", ",").split(",") if part.strip()]
+    mapped = [SCOPE_LABELS.get(part.lower(), part) for part in parts]
+    return "、".join(mapped)
+
 CONVENTIONAL_COMMIT = re.compile(
     r"^(?P<type>[a-zA-Z]+)(?:\((?P<scope>[^)]+)\))?!?:\s*(?P<summary>.+)$"
 )
@@ -139,7 +164,8 @@ def render_notes(
             continue
         lines.extend(["### " + category, ""])
         for item in items:
-            scope = "**" + item["scope"] + "**：" if item["scope"] else ""
+            localized_scope = format_scope(item["scope"])
+            scope = "**" + localized_scope + "**：" if localized_scope else ""
             link = (
                 "https://github.com/"
                 + repository
