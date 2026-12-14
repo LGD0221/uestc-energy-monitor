@@ -212,6 +212,21 @@ class WebApiTests(unittest.TestCase):
         self.assertIn("余额(元)", csv_text)
         self.assertIn("44.00", csv_text)
 
+    def test_add_user_without_student_id_generates_stable_key(self):
+        status, data = self._req("/api/users", method="POST", body={"name": "宿舍 A-101"})
+        self.assertEqual(status, 200)
+        users = data["config"]["users"]
+        self.assertEqual(len(users), 1)
+        self.assertEqual(users[0]["name"], "宿舍 A-101")
+        auto_key = users[0]["username"]
+        self.assertTrue(auto_key.startswith("u_"))
+
+        # 编辑时学号继续留空，应保留原内部标识不断开历史与会话
+        status, data = self._req("/api/users/0", method="PUT", body={"name": "宿舍 A-102", "username": ""})
+        self.assertEqual(status, 200)
+        self.assertEqual(data["config"]["users"][0]["name"], "宿舍 A-102")
+        self.assertEqual(data["config"]["users"][0]["username"], auto_key)
+
 
 if __name__ == "__main__":
     unittest.main()

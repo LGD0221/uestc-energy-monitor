@@ -82,6 +82,79 @@ class BrowserLoginTests(unittest.TestCase):
 
         self.assertNotIn("20260001", state.get("sessions", {}))
 
+    def test_login_via_browser_survives_launcher_pid_exit(self):
+        class FakeProc:
+            def poll(self):
+                return 0  # 模拟 Windows Edge 启动器移交窗口后主 PID 立即退出
+
+        class FakeCdp:
+            def __init__(self, _ws_url, timeout=10.0):
+                self.cookie_calls = 0
+                self.closed = False
+
+            def call(self, method, params=None):
+                if method == "Storage.getCookies":
+                    self.cookie_calls += 1
+                    if self.cookie_calls == 1:
+                        return {"cookies": []}
+                    return {
+                        "cookies": [
+                            {"name": auth.PORTAL_COOKIE, "value": "ok-token", "domain": ".uestc.edu.cn", "path": "/"}
+                        ]
+                    }
+                if method == "Target.getTargets":
+                    return {"targetInfos": [{"type": "page", "url": auth.SERVICE}]}
+                return {}
+
+            def close(self):
+                self.closed = True
+
+        with (
+            patch("uestc_energy.core.browser_login.find_browser", return_value="msedge.exe"),
+            patch("uestc_energy.core.browser_login.subprocess.Popen", return_value=FakeProc()),
+            patch("uestc_energy.core.browser_login._wait_cdp_ws_url", return_value="ws://127.0.0.1:9222/devtools/browser/1"),
+            patch("uestc_energy.core.browser_login._CdpClient", FakeCdp),
+            patch("uestc_energy.core.browser_login.time.sleep", return_value=None),
+        ):
+            res = browser_login.login_via_browser(timeout=30.0)
+
+        self.assertEqual(len(res["cookies"]), 1)
+        self.assertEqual(res["cookies"][0]["value"], "ok-token")
+
+    def test_login_via_browser_detects_closed_window_via_empty_targets(self):
+        class FakeProc:
+            def poll(self):
+                return 0
+
+        class FakeCdp:
+            def __init__(self, _ws_url, timeout=10.0):
+                self.target_calls = 0
+
+            def call(self, method, params=None):
+                if method == "Storage.getCookies":
+                    return {"cookies": []}
+                if method == "Target.getTargets":
+                    self.target_calls += 1
+                    if self.target_calls == 1:
+                        return {"targetInfos": [{"type": "page"}]}
+                    return {"targetInfos": []}
+                return {}
+
+            def close(self):
+                pass
+
+        with (
+            patch("uestc_energy.core.browser_login.find_browser", return_value="msedge.exe"),
+            patch("uestc_energy.core.browser_login.subprocess.Popen", return_value=FakeProc()),
+            patch("uestc_energy.core.browser_login._wait_cdp_ws_url", return_value="ws://127.0.0.1:9222/devtools/browser/1"),
+            patch("uestc_energy.core.browser_login._CdpClient", FakeCdp),
+            patch("uestc_energy.core.browser_login.time.sleep", return_value=None),
+        ):
+            with self.assertRaises(RuntimeError) as ctx:
+                browser_login.login_via_browser(timeout=30.0)
+
+        self.assertIn("浏览器窗口已关闭", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

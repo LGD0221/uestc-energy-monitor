@@ -327,26 +327,39 @@ class AppRuntime:
         return masked, synced_scheduler
 
     # ---------- 用户 ----------
+    @staticmethod
+    def _generate_user_key(existing_users: list[dict[str, Any]]) -> str:
+        taken = {str(u.get("username") or "").strip() for u in existing_users}
+        for _ in range(32):
+            candidate = f"u_{secrets.token_hex(4)}"
+            if candidate not in taken:
+                return candidate
+        return f"u_{secrets.token_hex(6)}"
+
     def add_user(self, payload: dict[str, Any]) -> dict[str, Any]:
+        name = str(payload.get("name") or "").strip()
         username = str(payload.get("username") or "").strip()
-        if not username:
-            raise ValueError("学号不能为空")
-        user: dict[str, Any] = {
-            "name": str(payload.get("name") or username).strip(),
-            "username": username,
-            "enabled": bool(payload.get("enabled", True)),
-        }
-        if payload.get("thresholdYuan") not in (None, ""):
-            user["thresholdYuan"] = float(payload["thresholdYuan"])
-        tags = split_tags(payload.get("channelTags"))
-        if tags:
-            user["channelTags"] = tags
+        if not name and not username:
+            raise ValueError("备注名不能为空")
         with self._cfg_lock:
             self._reload_cfg_locked()
-            self._cfg.setdefault("users", []).append(user)
+            users = self._cfg.setdefault("users", [])
+            if not username:
+                username = self._generate_user_key(users)
+            user: dict[str, Any] = {
+                "name": name or username,
+                "username": username,
+                "enabled": bool(payload.get("enabled", True)),
+            }
+            if payload.get("thresholdYuan") not in (None, ""):
+                user["thresholdYuan"] = float(payload["thresholdYuan"])
+            tags = split_tags(payload.get("channelTags"))
+            if tags:
+                user["channelTags"] = tags
+            users.append(user)
             config.save(self._cfg)
             masked = config.mask_config(self._cfg)
-        self.log(f"已添加用户：{username}")
+        self.log(f"已添加用户：{user['name']}")
         self.event_hub.publish("config", masked)
         return masked
 
@@ -357,11 +370,14 @@ class AppRuntime:
             if index < 0 or index >= len(users):
                 raise IndexError("用户不存在")
             existing = users[index]
+            name = str(payload.get("name") or "").strip()
             username = str(payload.get("username") or existing.get("username") or "").strip()
+            if not name and not username:
+                raise ValueError("备注名不能为空")
             if not username:
-                raise ValueError("学号不能为空")
+                username = self._generate_user_key(users)
             updated: dict[str, Any] = {
-                "name": str(payload.get("name") or username).strip(),
+                "name": name or str(existing.get("name") or username).strip(),
                 "username": username,
                 "enabled": bool(payload.get("enabled", existing.get("enabled", True))),
             }
@@ -373,7 +389,7 @@ class AppRuntime:
             users[index] = updated
             config.save(self._cfg)
             masked = config.mask_config(self._cfg)
-        self.log(f"已更新用户：{username}")
+        self.log(f"已更新用户：{updated['name']}")
         self.event_hub.publish("config", masked)
         return masked
 

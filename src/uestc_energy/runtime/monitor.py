@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import threading
+import re
 import time
 from typing import Any, Callable
 
@@ -39,12 +40,20 @@ def format_message(user: dict[str, Any], result: dict[str, Any], threshold: floa
     return title, "\n".join(lines)
 
 
+_AUTO_USER_KEY_RE = re.compile(r"^u_[0-9a-f]{8,}$")
+
+
 def format_expired_message(user: dict[str, Any], reason: str) -> tuple[str, str]:
     name = user.get("name") or user.get("username", "")
     username = str(user.get("username") or "").strip()
     title = f"{name} 登录会话已过期，请重新登录"
+    account_line = (
+        f"账号：{name}"
+        if (not username or username == name or _AUTO_USER_KEY_RE.match(username))
+        else f"账号：{name}（{username}）"
+    )
     lines = [
-        f"账号：{name}（{username}）",
+        account_line,
         f"原因：{reason}",
         "当前电费监控已暂停获取该账号余额，请打开控制面板点击「浏览器登录」（或运行 uestc-energy login）重新完成登录。",
     ]

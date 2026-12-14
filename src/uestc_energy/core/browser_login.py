@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
-from urllib.request import urlopen
+from urllib.request import ProxyHandler, build_opener
 
 from . import auth
 
@@ -194,21 +194,35 @@ def _has_portal_cookie(cookies: list[dict[str, Any]]) -> bool:
     return any(c.get("name") == auth.PORTAL_COOKIE and c.get("value") for c in cookies)
 
 
+_LOCAL_HTTP_OPENER = build_opener(ProxyHandler({}))
+
+
 def _wait_cdp_ws_url(port: int, proc: subprocess.Popen, timeout: float = 15.0) -> str:
     deadline = time.time() + timeout
     url = f"http://127.0.0.1:{port}/json/version"
+    # Windows 下 Edge 启动器进程常在移交窗口后立刻退出，因此即使 proc.poll() 非 None 也继续短等 CDP 端口就绪
+    exited_at: float | None = None
     while time.time() < deadline:
-        if proc.poll() is not None:
-            raise RuntimeError("浏览器启动后提前退出")
         try:
-            with urlopen(url, timeout=1.5) as resp:
+            with _LOCAL_HTTP_OPENER.open(url, timeout=1.5) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
                 ws_url = data.get("webSocketDebuggerUrl")
                 if ws_url:
                     return str(ws_url)
         except Exception:
+            if proc.poll() is not None:
+                if exited_at is None:
+                    exited_at = time.time()
+                elif time.time() - exited_at >= 5.0:
+                    raise RuntimeError("浏览器启动后提前退出")
             time.sleep(0.25)
     raise RuntimeError("等待浏览器调试端口就绪超时")
+
+
+def _has_open_page(cdp: _CdpClient) -> bool:
+    res = cdp.call("Target.getTargets")
+    targets = res.get("targetInfos") or []
+    return any(str(t.get("type") or "") == "page" for t in targets)
 
 
 def login_via_browser(
@@ -232,6 +246,7 @@ def login_via_browser(
         f"--remote-debugging-port={port}",
         "--no-first-run",
         "--no-default-browser-check",
+        "--disable-background-mode",
         "--new-window",
         login_url,
     ]
@@ -243,11 +258,11 @@ def login_via_browser(
         cdp = _CdpClient(ws_url, timeout=10.0)
 
         deadline = time.time() + max(15.0, float(timeout))
+        started_at = time.time()
+        saw_page = False
         while time.time() < deadline:
             if cancel_event and cancel_event.is_set():
                 raise RuntimeError("已取消浏览器登录")
-            if proc.poll() is not None:
-                raise RuntimeError("浏览器窗口已关闭，未完成登录")
             try:
                 res = cdp.call("Storage.getCookies")
                 cookies = extract_uestc_cookies(res.get("cookies") or [])
@@ -262,14 +277,20 @@ def login_via_browser(
                     except Exception:
                         pass
                     return {"cookies": cookies}
-            except ConnectionError:
-                if proc.poll() is not None:
+                if _has_open_page(cdp):
+                    saw_page = True
+                elif saw_page or (time.time() - started_at >= 3.0):
                     raise RuntimeError("浏览器窗口已关闭，未完成登录")
-                raise
+            except (ConnectionError, OSError):
+                raise RuntimeError("浏览器窗口已关闭，未完成登录")
             time.sleep(1.0)
         raise RuntimeError("浏览器登录超时，请重试")
     finally:
         if cdp:
+            try:
+                cdp.call("Browser.close")
+            except Exception:
+                pass
             cdp.close()
         if proc.poll() is None:
             try:

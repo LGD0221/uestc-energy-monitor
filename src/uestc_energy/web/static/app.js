@@ -193,6 +193,10 @@ function renderSettings() {
   renderGlobalTagPicker();
 }
 
+function isAutoUserKey(val) {
+  return /^u_[0-9a-f]{8,}$/.test(String(val || ""));
+}
+
 // ---------- 渲染：历史趋势与 KPI ----------
 function syncHistoryUserSelect() {
   const select = document.getElementById("historyUserSelect");
@@ -206,7 +210,12 @@ function syncHistoryUserSelect() {
     state.selectedUser = users[0].username;
   }
   select.innerHTML = users
-    .map(u => `<option value="${escapeHtml(u.username)}">${escapeHtml(u.name)} (${escapeHtml(u.username)})</option>`)
+    .map(u => {
+      const label = isAutoUserKey(u.username) || u.name === u.username
+        ? u.name
+        : `${u.name} (${u.username})`;
+      return `<option value="${escapeHtml(u.username)}">${escapeHtml(label)}</option>`;
+    })
     .join("");
   select.value = state.selectedUser;
 }
@@ -288,7 +297,7 @@ function renderUsers() {
       const room = r.room ? `${escapeHtml(r.room)}${r.meter ? " / " + escapeHtml(r.meter) : ""}` : "-";
       return `<tr>
         <td>${escapeHtml(u.name)}${u.enabled === false ? ' <span class="muted">(停用)</span>' : ""}</td>
-        <td>${escapeHtml(u.username)}</td>
+        <td>${isAutoUserKey(u.username) ? '<span class="muted">-</span>' : escapeHtml(u.username)}</td>
         <td class="muted">${room}</td>
         <td>${escapeHtml(threshold)} 元</td>
         <td>${statusHtml}</td>
@@ -354,7 +363,7 @@ window.openUserModal = function (idx = null) {
   document.getElementById("userModalTitle").textContent = idx === null ? "添加用户" : "编辑用户";
   const u = idx !== null ? state.config.users[idx] : {};
   document.getElementById("uName").value = u.name || "";
-  document.getElementById("uUsername").value = u.username || "";
+  document.getElementById("uUsername").value = isAutoUserKey(u.username) ? "" : (u.username || "");
   document.getElementById("uThreshold").value = u.thresholdYuan != null ? u.thresholdYuan : "";
   document.getElementById("uTags").value = (u.channelTags || []).join(", ");
   document.getElementById("uEnabled").checked = u.enabled !== false;
