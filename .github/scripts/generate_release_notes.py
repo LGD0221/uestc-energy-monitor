@@ -52,6 +52,7 @@ SCOPE_LABELS = {
     "ci": "CI",
     "release": "发布",
     "startup": "启动",
+    "updater": "更新",
     "docs": "文档",
 }
 
@@ -175,11 +176,13 @@ def render_notes(
             lines.append("- " + scope + item["summary"] + "（[" + item["sha"] + "](" + link + ")）")
         lines.append("")
 
+    version_tag = tag if tag.startswith("v") else "v" + tag
+    archive_name = "uestc-energy-" + version_tag + "-windows-portable.zip"
     lines.extend(
         [
             "### 下载说明",
             "",
-            "- **Windows 便携版**：`uestc-energy-windows-portable.zip`，解压后直接运行 `uestc-energy.exe`（内嵌官方 Embeddable Python 运行时，无需安装 Python，配置与数据均保存在同级目录）。",
+            "- **Windows 便携版**：`" + archive_name + "`，解压后直接运行 `uestc-energy.exe`（内嵌官方 Embeddable Python 运行时，无需安装 Python，配置与数据均保存在同级目录）。",
             "",
         ]
     )

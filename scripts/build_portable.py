@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -14,6 +15,27 @@ from urllib.request import urlretrieve
 
 DEFAULT_PYTHON_VERSION = "3.12.10"
 EMBED_URL_TEMPLATE = "https://www.python.org/ftp/python/{ver}/python-{ver}-embed-amd64.zip"
+AUTO_ZIP_SENTINEL = "__AUTO__"
+
+
+def _read_app_version(repo_root: Path) -> str:
+    init_file = repo_root / "src" / "uestc_energy" / "__init__.py"
+    text = init_file.read_text(encoding="utf-8")
+    match = re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', text, re.MULTILINE)
+    if not match:
+        raise ValueError(f"Unable to find __version__ in {init_file}")
+    return match.group(1).strip()
+
+
+def normalize_version_tag(version: str) -> str:
+    cleaned = version.strip()
+    if not cleaned:
+        raise ValueError("Version string must not be empty")
+    return cleaned if cleaned.startswith("v") else f"v{cleaned}"
+
+
+def default_zip_filename(version: str) -> str:
+    return f"uestc-energy-{normalize_version_tag(version)}-windows-portable.zip"
 
 
 def _find_csc() -> Path:
@@ -170,8 +192,8 @@ def build_portable(
     return output_dir
 
 
-def main() -> int:
-    repo_root = Path(__file__).resolve().parents[1]
+def parse_args(argv: list[str] | None = None, repo_root: Path | None = None) -> argparse.Namespace:
+    root = repo_root or Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--python-version",
@@ -179,27 +201,44 @@ def main() -> int:
         help=f"Official Embeddable Python version (default: {DEFAULT_PYTHON_VERSION})",
     )
     parser.add_argument(
+        "--version",
+        dest="app_version",
+        default=None,
+        help="Application version for the portable archive name (default: read from __version__)",
+    )
+    parser.add_argument(
         "--output-dir",
         type=Path,
-        default=repo_root / "dist-portable" / "uestc-energy",
+        default=root / "dist-portable" / "uestc-energy",
         help="Target directory for the portable bundle",
     )
     parser.add_argument(
         "--cache-dir",
         type=Path,
-        default=repo_root / "build-portable" / "cache",
+        default=root / "build-portable" / "cache",
         help="Cache directory for downloaded Embeddable Python archives",
     )
     parser.add_argument(
         "--zip",
         dest="zip_output",
-        type=Path,
         nargs="?",
-        const=repo_root / "dist-portable" / "uestc-energy-windows-portable.zip",
+        const=AUTO_ZIP_SENTINEL,
         default=None,
-        help="Optionally create a portable .zip archive",
+        help="Optionally create a portable .zip archive (defaults to dist-portable/uestc-energy-v<version>-windows-portable.zip)",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    version = args.app_version or _read_app_version(root)
+    args.app_version = normalize_version_tag(version)
+    if args.zip_output == AUTO_ZIP_SENTINEL:
+        args.zip_output = root / "dist-portable" / default_zip_filename(args.app_version)
+    elif args.zip_output is not None:
+        args.zip_output = Path(args.zip_output)
+    return args
+
+
+def main(argv: list[str] | None = None) -> int:
+    repo_root = Path(__file__).resolve().parents[1]
+    args = parse_args(argv, repo_root=repo_root)
     build_portable(
         repo_root=repo_root,
         output_dir=args.output_dir.resolve(),

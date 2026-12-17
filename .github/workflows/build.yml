@@ -30,7 +30,13 @@ jobs:
         run: python -m unittest discover -t . -s tests -v
 
       - name: Build Windows portable bundle
-        run: python scripts/build_portable.py --zip
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like "refs/tags/v*") {
+            python scripts/build_portable.py --zip --version $env:GITHUB_REF_NAME
+          } else {
+            python scripts/build_portable.py --zip
+          }
 
       - name: Smoke test portable bundle
         run: python .github/scripts/smoke_test.py dist-portable/uestc-energy/uestc-energy.exe --onedir
@@ -38,7 +44,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: uestc-energy-windows-portable
-          path: dist-portable/uestc-energy-windows-portable.zip
+          path: dist-portable/uestc-energy-*-windows-portable.zip
           if-no-files-found: error
 
   release:
@@ -57,7 +63,7 @@ jobs:
       - name: Assemble release files
         run: |
           mkdir -p out
-          mv artifacts/uestc-energy-windows-portable/uestc-energy-windows-portable.zip out/uestc-energy-windows-portable.zip
+          mv artifacts/uestc-energy-windows-portable/uestc-energy-*-windows-portable.zip out/
       - name: Generate release notes
         run: python .github/scripts/generate_release_notes.py --tag "$GITHUB_REF_NAME" --output release-notes.md
       - uses: softprops/action-gh-release@v2
