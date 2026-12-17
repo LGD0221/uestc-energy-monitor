@@ -26,6 +26,7 @@
         <button id="btnToggleMonitor" class="btn-primary">开始监控</button>
         <button id="btnRecharge" type="button">去充值</button>
         <button id="btnMigration" type="button">数据迁移</button>
+        <button id="btnUpdate" type="button">检查更新</button>
         <button id="btnOpenDir">配置目录</button>
         <button id="btnTheme" title="切换主题">🌓</button>
       </div>
@@ -297,6 +298,32 @@
     </div>
     <div class="modal-foot">
       <button type="button" onclick="migrationModal.close()">关闭</button>
+    </div>
+  </dialog>
+
+  <!-- 检查更新弹窗 -->
+  <dialog id="updateModal">
+    <div class="card-head" style="margin-bottom:8px">
+      <h3 style="margin:0">从 GitHub 检查更新</h3>
+      <span id="updateBadge" class="badge badge-idle">未检查</span>
+    </div>
+    <div class="modal-fields">
+      <div class="update-meta">
+        <div><span class="muted">当前版本：</span><strong id="updateCurrentVer">-</strong></div>
+        <div><span class="muted">最新版本：</span><strong id="updateLatestVer">-</strong></div>
+      </div>
+      <div id="updateAssetInfo" class="muted" style="font-size:12px;display:none"></div>
+      <div id="updateProgressWrap" class="update-progress-wrap" style="display:none">
+        <div class="update-progress-bar"><div id="updateProgressFill" class="update-progress-fill"></div></div>
+      </div>
+      <div id="updateStatusText" class="muted" style="font-size:12px">点击下方「检查更新」从 GitHub Releases 获取最新版本信息。</div>
+      <pre id="updateNotes" class="update-notes" style="display:none"></pre>
+    </div>
+    <div class="modal-foot">
+      <button type="button" id="btnCheckUpdate">检查更新</button>
+      <button type="button" id="btnOpenRelease">GitHub Releases</button>
+      <button type="button" class="btn-primary" id="btnApplyUpdate" disabled>一键更新并重启</button>
+      <button type="button" onclick="updateModal.close()">关闭</button>
     </div>
   </dialog>
 

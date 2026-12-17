@@ -4,6 +4,7 @@ const state = {
   runtimeState: null,
   monitor: { running: false, seconds: 0 },
   scheduler: null,
+  update: null,
   history: null,
   selectedUser: "",
   historyRange: "7d",
@@ -608,6 +609,159 @@ document.getElementById("btnMigration").onclick = () => {
   document.getElementById("importFile").value = "";
   document.getElementById("migrationModal").showModal();
 };
+
+function fmtBytes(bytes) {
+  const n = Number(bytes || 0);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function renderUpdate() {
+  const u = state.update || {};
+  const latest = u.latest || null;
+  const status = u.status || "idle";
+  const busy = status === "checking" || status === "downloading" || status === "extracting" || status === "applying";
+
+  const topBtn = document.getElementById("btnUpdate");
+  const badge = document.getElementById("updateBadge");
+  const curEl = document.getElementById("updateCurrentVer");
+  const latEl = document.getElementById("updateLatestVer");
+  const assetEl = document.getElementById("updateAssetInfo");
+  const progWrap = document.getElementById("updateProgressWrap");
+  const progFill = document.getElementById("updateProgressFill");
+  const statusEl = document.getElementById("updateStatusText");
+  const notesEl = document.getElementById("updateNotes");
+  const btnCheck = document.getElementById("btnCheckUpdate");
+  const btnApply = document.getElementById("btnApplyUpdate");
+
+  if (curEl) curEl.textContent = u.currentVersion ? `v${u.currentVersion}` : "-";
+  if (latEl) latEl.textContent = latest ? (latest.latestTag || `v${latest.latestVersion}`) : "未检查";
+
+  if (topBtn) {
+    const hasNew = !!(latest && latest.hasUpdate);
+    topBtn.classList.toggle("btn-has-update", hasNew);
+    topBtn.textContent = hasNew ? `有新版本 ${latest.latestTag || ""}`.trim() : "检查更新";
+  }
+
+  if (badge) {
+    if (status === "checking") {
+      badge.className = "badge badge-warn";
+      badge.textContent = "检查中";
+    } else if (status === "downloading" || status === "extracting" || status === "applying") {
+      badge.className = "badge badge-warn";
+      badge.textContent = status === "applying" ? "正在重启" : "更新中";
+    } else if (status === "error") {
+      badge.className = "badge badge-err";
+      badge.textContent = "失败";
+    } else if (latest && latest.hasUpdate) {
+      badge.className = "badge badge-ok";
+      badge.textContent = "发现新版本";
+    } else if (latest) {
+      badge.className = "badge badge-idle";
+      badge.textContent = "已是最新";
+    } else {
+      badge.className = "badge badge-idle";
+      badge.textContent = "未检查";
+    }
+  }
+
+  if (assetEl) {
+    if (latest && latest.assetName) {
+      const sizeStr = fmtBytes(latest.assetSize);
+      const pubDate = latest.publishedAt ? String(latest.publishedAt).slice(0, 10) : "";
+      const parts = [latest.assetName, sizeStr, pubDate ? `发布于 ${pubDate}` : ""].filter(Boolean);
+      assetEl.textContent = parts.join(" · ");
+      assetEl.style.display = "block";
+    } else {
+      assetEl.style.display = "none";
+    }
+  }
+
+  if (progWrap && progFill) {
+    if (status === "downloading" || status === "extracting" || status === "applying") {
+      progWrap.style.display = "block";
+      const pct = Math.max(0, Math.min(100, Number(u.progress || 0)));
+      progFill.style.width = `${pct}%`;
+    } else {
+      progWrap.style.display = "none";
+      progFill.style.width = "0%";
+    }
+  }
+
+  if (statusEl) {
+    if (u.error) {
+      statusEl.textContent = `错误：${u.error}`;
+      statusEl.style.color = "var(--danger)";
+    } else {
+      statusEl.style.color = "";
+      let msg = u.message || "点击下方「检查更新」从 GitHub Releases 获取最新版本信息。";
+      if (latest && latest.hasUpdate && !u.canSelfUpdate && u.selfUpdateReason) {
+        msg += `（${u.selfUpdateReason}）`;
+      }
+      statusEl.textContent = msg;
+    }
+  }
+
+  if (notesEl) {
+    if (latest && latest.releaseNotes) {
+      notesEl.textContent = latest.releaseNotes;
+      notesEl.style.display = "block";
+    } else {
+      notesEl.style.display = "none";
+    }
+  }
+
+  if (btnCheck) btnCheck.disabled = busy;
+  if (btnApply) {
+    const canApply = !busy && !!(latest && latest.hasUpdate && latest.downloadUrl && u.canSelfUpdate);
+    btnApply.disabled = !canApply;
+    btnApply.title = !u.canSelfUpdate && u.selfUpdateReason ? u.selfUpdateReason : "";
+  }
+}
+
+async function triggerUpdateCheck() {
+  try {
+    const res = await api("/api/update/check", "POST");
+    state.update = res;
+    renderUpdate();
+    if (res.latest && res.latest.hasUpdate) {
+      toast(`发现新版本 ${res.latest.latestTag}`);
+    } else {
+      toast("当前已是最新版本");
+    }
+  } catch (err) {
+    toast(err.message);
+    api("/api/update/status").then(s => { state.update = s; renderUpdate(); }).catch(() => {});
+  }
+}
+
+document.getElementById("btnUpdate").onclick = () => {
+  renderUpdate();
+  document.getElementById("updateModal").showModal();
+  const u = state.update || {};
+  if (!u.latest && (!u.status || u.status === "idle" || u.status === "error")) {
+    triggerUpdateCheck();
+  }
+};
+document.getElementById("btnCheckUpdate").onclick = () => triggerUpdateCheck();
+document.getElementById("btnOpenRelease").onclick = () => {
+  const u = state.update || {};
+  const url = (u.latest && u.latest.releaseUrl) || u.releasesUrl || "https://github.com/LGD0221/uestc-energy-monitor/releases";
+  window.open(url, "_blank", "noopener,noreferrer");
+};
+document.getElementById("btnApplyUpdate").onclick = async () => {
+  const latest = (state.update && state.update.latest) || {};
+  const target = latest.latestTag || "最新版本";
+  if (!confirm(`确定从 GitHub 下载并更新到 ${target}？更新完成后程序将自动重启（配置与历史数据会完整保留）。`)) return;
+  try {
+    const res = await api("/api/update/apply", "POST");
+    state.update = res;
+    renderUpdate();
+    toast(`开始下载 ${target}，请稍候…`);
+  } catch (err) {
+    toast(err.message);
+  }
+};
 document.getElementById("btnExportData").onclick = () => {
   const redacted = document.getElementById("exportRedacted").checked;
   const mode = redacted ? "redacted" : "dpapi";
@@ -673,11 +827,13 @@ async function init() {
   state.runtimeState = data.state;
   state.monitor = data.monitor;
   state.scheduler = data.scheduler;
+  state.update = data.update || null;
   renderSettings();
   renderUsers();
   renderChannels();
   renderMonitor();
   renderScheduler();
+  renderUpdate();
   await refreshHistory();
 
   const box = document.getElementById("logBox");
@@ -724,6 +880,10 @@ async function init() {
   es.addEventListener("browser_login", ev => {
     const info = JSON.parse(ev.data);
     toast(info.message || (info.ok ? "浏览器登录成功" : "浏览器登录未完成"));
+  });
+  es.addEventListener("update", ev => {
+    state.update = JSON.parse(ev.data);
+    renderUpdate();
   });
 }
 

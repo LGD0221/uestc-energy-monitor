@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, urlparse
 from .. import __version__
 from ..core import browser_login, notify
 from ..core.client import Client
-from ..runtime import monitor as monitor_mod, scheduler
+from ..runtime import monitor as monitor_mod, scheduler, updater
 from ..storage import config, log as log_mod, migration
 from ..storage.history import HistoryStore
 from ..storage.models import split_tags
@@ -124,10 +124,24 @@ class AppRuntime:
         self._monitor: monitor_mod.Monitor | None = None
         self._browser_login_lock = threading.Lock()
         self._browser_login_cancel: threading.Event | None = None
+        self._update_lock = threading.Lock()
+        self._update_cancel: threading.Event | None = None
+        self._update_state: dict[str, Any] = {
+            "status": "idle",
+            "progress": 0,
+            "downloadedBytes": 0,
+            "totalBytes": 0,
+            "message": "",
+            "error": "",
+            "latest": None,
+        }
         self._on_quit = on_quit
 
     def close(self) -> None:
         self.cancel_browser_login()
+        with self._update_lock:
+            if self._update_cancel:
+                self._update_cancel.set()
         self.stop_monitor(silent=True)
         log_mod.get_logger().removeHandler(self._log_handler)
         self.event_hub.close()
@@ -168,6 +182,7 @@ class AppRuntime:
             "state": self.state_store.snapshot(),
             "monitor": self.monitor_info(),
             "scheduler": scheduler.get_status(),
+            "update": self.get_update_status(),
             "logs": log_mod.get_hub().recent(200),
         }
 
@@ -692,6 +707,142 @@ class AppRuntime:
         self.event_hub.publish("scheduler", status)
         return status
 
+    # ---------- 应用内 GitHub 更新 ----------
+    def get_update_status(self) -> dict[str, Any]:
+        can_self, reason = updater.self_update_capability()
+        with self._update_lock:
+            snap = copy.deepcopy(self._update_state)
+        snap["currentVersion"] = __version__
+        snap["canSelfUpdate"] = can_self
+        snap["selfUpdateReason"] = reason
+        snap["releasesUrl"] = updater.RELEASES_PAGE_URL
+        return snap
+
+    def _publish_update_state(self, **fields: Any) -> dict[str, Any]:
+        with self._update_lock:
+            self._update_state.update(fields)
+        snap = self.get_update_status()
+        self.event_hub.publish("update", snap)
+        return snap
+
+    def check_update(self) -> dict[str, Any]:
+        with self._update_lock:
+            if self._update_state.get("status") in ("downloading", "extracting", "applying"):
+                raise ValueError("当前正在下载或应用更新，请稍候")
+        self._publish_update_state(status="checking", message="正在连接 GitHub 检查最新版本…", error="")
+        try:
+            info = updater.check_latest_release(current_version=__version__)
+        except Exception as exc:
+            self.log(f"检查更新失败：{exc}")
+            self._publish_update_state(status="error", message="", error=str(exc))
+            raise ValueError(str(exc)) from exc
+
+        if info["hasUpdate"]:
+            msg = f"发现新版本 {info['latestTag']}（当前 v{__version__}）"
+        else:
+            msg = f"当前已是最新版本（v{__version__}）"
+        self.log(msg)
+        return self._publish_update_state(
+            status="idle",
+            progress=0,
+            downloadedBytes=0,
+            totalBytes=0,
+            message=msg,
+            error="",
+            latest=info,
+        )
+
+    def apply_update(self) -> dict[str, Any]:
+        can_self, reason = updater.self_update_capability()
+        if not can_self:
+            raise ValueError(reason or "当前运行方式不支持一键原地更新")
+
+        with self._update_lock:
+            if self._update_state.get("status") in ("downloading", "extracting", "applying"):
+                raise ValueError("更新任务已在进行中，请勿重复操作")
+            latest = copy.deepcopy(self._update_state.get("latest"))
+            if not latest:
+                raise ValueError("请先检查更新")
+            if not latest.get("hasUpdate"):
+                raise ValueError("当前已是最新版本，无需更新")
+            download_url = str(latest.get("downloadUrl") or "").strip()
+            if not download_url:
+                raise ValueError("该版本未附带 Windows 便携版 .zip 资产，请前往 GitHub Releases 手动下载")
+            asset_name = str(latest.get("assetName") or "")
+            target_tag = str(latest.get("latestTag") or "")
+            cancel_event = threading.Event()
+            self._update_cancel = cancel_event
+            self._update_state.update({
+                "status": "downloading",
+                "progress": 0,
+                "downloadedBytes": 0,
+                "totalBytes": int(latest.get("assetSize") or 0),
+                "message": f"正在从 GitHub 下载 {asset_name or target_tag}…",
+                "error": "",
+            })
+
+        snap = self.get_update_status()
+        self.event_hub.publish("update", snap)
+        self.log(f"开始从 GitHub 下载更新：{asset_name or target_tag}")
+
+        def _on_progress(stage: str, downloaded: int, total: int, pct: int) -> None:
+            if stage == "extracting":
+                msg = "下载完成，正在校验并解压更新包…"
+            elif total > 0:
+                mb_done = downloaded / (1024 * 1024)
+                mb_total = total / (1024 * 1024)
+                msg = f"正在下载更新包：{mb_done:.1f} / {mb_total:.1f} MB（{pct}%）"
+            else:
+                mb_done = downloaded / (1024 * 1024)
+                msg = f"正在下载更新包：{mb_done:.1f} MB"
+            self._publish_update_state(
+                status=stage,
+                progress=pct,
+                downloadedBytes=downloaded,
+                totalBytes=total,
+                message=msg,
+                error="",
+            )
+
+        def _work() -> None:
+            try:
+                payload_dir = updater.download_and_stage_update(
+                    download_url=download_url,
+                    asset_name=asset_name,
+                    on_progress=_on_progress,
+                    cancel_event=cancel_event,
+                )
+                stage_root = payload_dir.parent.parent if payload_dir.parent.name == "extracted" else payload_dir.parent
+                updater.launch_portable_updater(
+                    install_dir=config.app_dir(),
+                    payload_dir=payload_dir,
+                    old_pid=os.getpid(),
+                    stage_root=stage_root,
+                )
+                self.log(f"更新包 {target_tag} 已就绪，正在退出旧进程并替换重启…")
+                self._publish_update_state(
+                    status="applying",
+                    progress=100,
+                    message=f"正在应用 {target_tag} 并自动重启，请稍候…",
+                    error="",
+                )
+                if self._on_quit:
+                    threading.Timer(0.6, self._on_quit).start()
+            except Exception as exc:
+                self.log(f"应用更新失败：{exc}")
+                self._publish_update_state(
+                    status="error",
+                    message="",
+                    error=str(exc),
+                )
+            finally:
+                with self._update_lock:
+                    if self._update_cancel is cancel_event:
+                        self._update_cancel = None
+
+        threading.Thread(target=_work, daemon=True, name="github-updater").start()
+        return snap
+
     # ---------- 系统操作 ----------
     def open_dir(self) -> dict[str, Any]:
         path = str(config.app_dir())
@@ -887,6 +1038,10 @@ class WebServer:
                         self._send_json(rt.bootstrap())
                         return
 
+                    if method == "GET" and path == "/api/update/status":
+                        self._send_json(rt.get_update_status())
+                        return
+
                     if method == "GET" and path == "/api/history":
                         uname = (query.get("username") or [""])[0]
                         rng = (query.get("range") or ["7d"])[0]
@@ -973,6 +1128,10 @@ class WebServer:
                         self._send_json(rt.enable_scheduler(raw_interval, body.get("scheduleUnit")))
                     elif method == "POST" and path == "/api/scheduler/disable":
                         self._send_json(rt.disable_scheduler())
+                    elif method == "POST" and path == "/api/update/check":
+                        self._send_json(rt.check_update())
+                    elif method == "POST" and path == "/api/update/apply":
+                        self._send_json(rt.apply_update())
                     elif method == "POST" and path == "/api/logs/clear":
                         self._send_json(rt.clear_logs())
                     elif method == "POST" and path == "/api/app/open-dir":

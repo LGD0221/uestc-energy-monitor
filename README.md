@@ -42,7 +42,7 @@
 
 ### 1. 下载与启动
 
-- **仅支持 Windows 平台（推荐下载 Release 便携版）**：前往 [Releases](https://github.com/LGD0221/uestc-energy-monitor/releases) 下载 `uestc-energy-windows-portable.zip`，解压到任意独立文件夹后双击运行 `uestc-energy.exe`（内嵌官方 Embeddable Python 运行时，无需本地安装 Python，几乎不触发杀软误报）。
+- **仅支持 Windows 平台（推荐下载 Release 便携版）**：前往 [Releases](https://github.com/LGD0221/uestc-energy-monitor/releases) 下载 `uestc-energy-v<版本号>-windows-portable.zip`，解压到任意独立文件夹后双击运行 `uestc-energy.exe`（内嵌官方 Embeddable Python 运行时，无需本地安装 Python，几乎不触发杀软误报）。后续可在 Web 面板顶栏或托盘菜单点击 **「检查更新」**，直接从 GitHub Releases 一键下载并自动替换重启（完整保留 `config.json` 与 `data/`）。
 
 双击（或无参数启动）后，程序会驻留系统托盘并在默认浏览器自动打开本地 Web 面板；同时在程序同级目录创建 `config.json` 与 `data/`。
 
@@ -74,7 +74,7 @@
 
 ### 打不开 / 双击没反应怎么办
 
-1. **检查解压完整性**：请先将 `uestc-energy-windows-portable.zip` 完整解压到独立文件夹（勿在压缩包预览窗口中直接双击），确保同级目录存在 `uestc-energy.exe`、`app/` 与 `runtime/`。
+1. **检查解压完整性**：请先将 `uestc-energy-v<版本号>-windows-portable.zip` 完整解压到独立文件夹（勿在压缩包预览窗口中直接双击），确保同级目录存在 `uestc-energy.exe`、`app/` 与 `runtime/`。
 2. **排查日志**：启动异常堆栈记录在 `data/logs/startup.log`，日常运行日志记录在 `data/logs/app.log`。
 
 ### 会话过期怎么办
@@ -131,7 +131,7 @@ python -m unittest discover -t . -s tests -v
 python scripts/build_portable.py --zip
 ```
 
-推送 `v*` 标签后，GitHub Actions（`.github/workflows/build.yml`）会在 Windows 上自动完成编译检查、单元测试、便携版构建、冒烟测试并发布 Release（`uestc-energy-windows-portable.zip`）。
+推送 `v*` 标签后，GitHub Actions（`.github/workflows/build.yml`）会在 Windows 上自动完成编译检查、单元测试、便携版构建、冒烟测试并发布 Release（`uestc-energy-v<版本号>-windows-portable.zip`）。
 
 ---
 

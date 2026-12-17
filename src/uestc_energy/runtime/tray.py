@@ -62,6 +62,18 @@ def run_tray(
     def _open_dir(_icon=None, _item=None) -> None:
         runtime.open_dir()
 
+    def _check_update(_icon=None, _item=None) -> None:
+        def _work() -> None:
+            try:
+                res = runtime.check_update()
+                if (res.get("latest") or {}).get("hasUpdate"):
+                    webbrowser.open(server.url)
+            except Exception as exc:
+                runtime.log(f"检查更新失败：{exc}")
+
+        import threading
+        threading.Thread(target=_work, daemon=True, name="tray-check-update").start()
+
     def _quit(icon, _item=None) -> None:
         runtime.stop_monitor(silent=True)
         icon.stop()
@@ -74,6 +86,7 @@ def run_tray(
             _toggle_monitor,
         ),
         pystray.Menu.SEPARATOR,
+        Item("检查更新", _check_update),
         Item("打开配置目录", _open_dir),
         Item("退出", _quit),
     )
