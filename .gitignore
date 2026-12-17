@@ -45,6 +45,9 @@ _bundle.js
 _probe_dir_root/
 .git*.txt
 
+# Local dev scripts
+dev.cmd
+
 # OS and editor files
 .DS_Store
 Thumbs.db
