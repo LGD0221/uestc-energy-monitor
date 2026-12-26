@@ -125,7 +125,8 @@
             <h2>零常驻模式（系统定时任务）</h2>
             <span id="schedBadge" class="badge badge-idle">检测中</span>
           </div>
-          <div id="schedDetail" class="muted">注册后即使退出托盘程序，系统也会按检查间隔自动静默查询。</div>
+          <div id="schedDetail" class="muted">注册后即使退出托盘程序，系统也会按检查间隔自动静默查询，并在低余额或登录失效时按渠道规则发送通知。</div>
+          <div id="schedWarn" class="sched-warn" style="display:none"></div>
         </div>
         <div class="form-grid">
           <div class="field">

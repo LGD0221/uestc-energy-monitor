@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as _dt
 import locale
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,14 @@ from xml.sax.saxutils import escape as _xml_escape
 from ..storage import config
 
 TASK_NAME = "uestc-energy-monitor"
+
+# Windows Task Scheduler 视为健康的 Last Result 状态码
+_HEALTHY_LAST_RESULTS = {
+    0,       # S_OK
+    267009,  # 0x41301 SCHED_S_TASK_RUNNING
+    267011,  # 0x41303 SCHED_S_TASK_HAS_NOT_RUN
+    267014,  # 0x41306 SCHED_S_TASK_TERMINATED
+}
 
 # unit -> (schtasks /SC value, min, max, zh label)
 SCHEDULE_SPECS: dict[str, tuple[str, int, int, str]] = {
@@ -170,10 +179,75 @@ def _build_win_task_xml(
     )
 
 
+def _norm_win_path(value: str) -> str:
+    cleaned = str(value or "").strip().strip('"').strip()
+    if not cleaned:
+        return ""
+    return os.path.normcase(os.path.normpath(cleaned))
+
+
+def _parse_last_result(raw: str) -> int | None:
+    text = str(raw or "").strip()
+    if not text or text.upper() == "N/A":
+        return None
+    try:
+        return int(text, 0)
+    except ValueError:
+        return None
+
+
+def _format_result_code(code: int) -> str:
+    if code < 0:
+        return f"{code} (0x{code & 0xFFFFFFFF:08X})"
+    if code >= 0x100:
+        return f"{code} (0x{code:X})"
+    return str(code)
+
+
+def _parse_win_datetime(raw: str) -> _dt.datetime | None:
+    text = str(raw or "").strip()
+    if not text or text.upper() == "N/A":
+        return None
+    for fmt in (
+        "%Y/%m/%d %H:%M:%S",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y/%m/%d %H:%M",
+        "%Y-%m-%d %H:%M",
+        "%m/%d/%Y %I:%M:%S %p",
+        "%m/%d/%Y %H:%M:%S",
+    ):
+        try:
+            return _dt.datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def _commands_match(registered_cmd: str, expected_cmd: list[str]) -> bool:
+    text = str(registered_cmd or "").strip()
+    if not text:
+        return False
+    try:
+        tokens = [tok.strip('"') for tok in shlex.split(text, posix=False)]
+    except ValueError:
+        return False
+    if len(tokens) != len(expected_cmd):
+        return False
+    for idx, (actual, expected) in enumerate(zip(tokens, expected_cmd)):
+        if idx < len(expected_cmd) - 1:
+            if _norm_win_path(actual) != _norm_win_path(expected):
+                return False
+        else:
+            if actual != expected:
+                return False
+    return True
+
+
 def _win_status() -> dict[str, Any]:
     cmd = build_check_command()
+    expected_cmd_str = _format_win_tr(cmd)
     proc = subprocess.run(
-        ["schtasks", "/Query", "/TN", TASK_NAME, "/FO", "LIST"],
+        ["schtasks", "/Query", "/TN", TASK_NAME, "/FO", "LIST", "/V"],
         capture_output=True,
         creationflags=_win_creationflags(),
     )
@@ -182,23 +256,79 @@ def _win_status() -> dict[str, Any]:
             "supported": True,
             "platform": "windows",
             "enabled": False,
+            "healthy": False,
+            "pathMismatch": False,
+            "lastResult": None,
+            "lastRun": "",
+            "warning": "",
             "detail": "未注册系统定时任务",
-            "command": _format_win_tr(cmd),
+            "command": expected_cmd_str,
+            "expectedCommand": expected_cmd_str,
         }
+
     next_run = ""
+    last_run = ""
+    start_date = ""
+    start_time = ""
+    task_to_run = ""
+    start_in = ""
+    last_result_raw = ""
     for line in _decode(proc.stdout).splitlines():
-        if ":" in line:
-            key, _, val = line.partition(":")
-            if any(token in key for token in ("下次运行时间", "Next Run Time")):
-                next_run = val.strip()
-                break
+        if ":" not in line:
+            continue
+        key, _, val = line.partition(":")
+        val = val.strip()
+        if not next_run and any(token in key for token in ("下次运行时间", "Next Run Time")):
+            next_run = val
+        elif not last_run and any(token in key for token in ("上次运行时间", "Last Run Time")):
+            last_run = val
+        elif not start_date and any(token in key for token in ("开始日期", "Start Date")):
+            start_date = val
+        elif not start_time and any(token in key for token in ("开始时间", "Start Time")):
+            start_time = val
+        elif not task_to_run and any(token in key for token in ("要运行的任务", "Task To Run")):
+            task_to_run = val
+        elif not start_in and any(token in key for token in ("起始于", "Start In")):
+            start_in = val
+        elif not last_result_raw and any(token in key for token in ("上次结果", "Last Result")):
+            last_result_raw = val
+
+    warnings: list[str] = []
+    path_mismatch = False
+    has_registered_cmd = bool(task_to_run and task_to_run.upper() != "N/A")
+    if has_registered_cmd and not _commands_match(task_to_run, cmd):
+        path_mismatch = True
+    if start_in and start_in.upper() != "N/A":
+        if _norm_win_path(start_in) != _norm_win_path(str(config.app_dir())):
+            path_mismatch = True
+    if path_mismatch:
+        warnings.append("已注册的任务路径与当前应用目录不一致，请点击「修复并更新定时任务」")
+
+    last_result = _parse_last_result(last_result_raw)
+    last_run_dt = _parse_win_datetime(last_run)
+    start_dt = _parse_win_datetime(f"{start_date} {start_time}") if (start_date and start_time) else None
+    stale_last_result = bool(last_run_dt and start_dt and last_run_dt < start_dt)
+    if last_result is not None and not stale_last_result and last_result not in _HEALTHY_LAST_RESULTS:
+        warnings.append(
+            f"上次运行失败（返回码 {_format_result_code(last_result)}），请检查日志或重新更新定时任务"
+        )
+
+    warning = "；".join(warnings)
+    healthy = not bool(warning)
     detail = f"已注册 Windows 计划任务（下次：{next_run}）" if next_run else "已注册 Windows 计划任务"
+
     return {
         "supported": True,
         "platform": "windows",
         "enabled": True,
+        "healthy": healthy,
+        "pathMismatch": path_mismatch,
+        "lastResult": last_result,
+        "lastRun": last_run,
+        "warning": warning,
         "detail": detail,
-        "command": _format_win_tr(cmd),
+        "command": task_to_run if has_registered_cmd else expected_cmd_str,
+        "expectedCommand": expected_cmd_str,
     }
 
 

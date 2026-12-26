@@ -16,6 +16,21 @@ class WebApiTests(unittest.TestCase):
         tmp_dir = Path(self._tmp.name)
         self._app_dir_patch = patch("uestc_energy.storage.config.app_dir", return_value=tmp_dir)
         self._app_dir_patch.start()
+        self._sched_status_patch = patch(
+            "uestc_energy.web.server.scheduler.get_status",
+            return_value={"supported": True, "enabled": False, "detail": "未注册系统定时任务", "command": ""},
+        )
+        self._sched_enable_patch = patch(
+            "uestc_energy.web.server.scheduler.enable",
+            side_effect=AssertionError("测试未 mock scheduler.enable，禁止修改宿主机计划任务"),
+        )
+        self._sched_disable_patch = patch(
+            "uestc_energy.web.server.scheduler.disable",
+            side_effect=AssertionError("测试未 mock scheduler.disable，禁止修改宿主机计划任务"),
+        )
+        self._sched_status_patch.start()
+        self._sched_enable_patch.start()
+        self._sched_disable_patch.start()
 
         self.history_store = HistoryStore(path=tmp_dir / "data" / "history.db")
         self.runtime = AppRuntime(
@@ -31,6 +46,9 @@ class WebApiTests(unittest.TestCase):
         self.server.stop()
         self.runtime.close()
         log_mod.reset_logging()
+        self._sched_disable_patch.stop()
+        self._sched_enable_patch.stop()
+        self._sched_status_patch.stop()
         self._app_dir_patch.stop()
         self._tmp.cleanup()
 

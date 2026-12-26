@@ -83,6 +83,7 @@ function renderScheduler() {
   const s = state.scheduler || {};
   const badge = document.getElementById("schedBadge");
   const detail = document.getElementById("schedDetail");
+  const warn = document.getElementById("schedWarn");
   const cmd = document.getElementById("schedCmd");
   const btnOn = document.getElementById("btnSchedEnable");
   const btnOff = document.getElementById("btnSchedDisable");
@@ -90,20 +91,44 @@ function renderScheduler() {
     badge.className = "badge badge-idle";
     badge.textContent = "不可用";
     detail.textContent = s.detail || "当前平台不支持";
+    if (warn) {
+      warn.style.display = "none";
+      warn.textContent = "";
+    }
     btnOn.disabled = true;
     btnOff.disabled = true;
     cmd.style.display = "none";
     return;
   }
+  const hasWarn = !!(s.enabled && s.warning);
   btnOn.disabled = false;
-  btnOn.textContent = s.enabled ? "更新定时任务" : "一键注册定时任务";
+  btnOn.textContent = hasWarn ? "修复并更新定时任务" : (s.enabled ? "更新定时任务" : "一键注册定时任务");
   btnOff.disabled = !s.enabled;
-  badge.className = s.enabled ? "badge badge-ok" : "badge badge-idle";
-  badge.textContent = s.enabled ? "已启用" : "未启用";
+  if (hasWarn) {
+    badge.className = "badge badge-err";
+    badge.textContent = s.pathMismatch ? "路径异常" : "运行异常";
+  } else {
+    badge.className = s.enabled ? "badge badge-ok" : "badge badge-idle";
+    badge.textContent = s.enabled ? "已启用" : "未启用";
+  }
   detail.textContent = s.detail || "";
+  if (warn) {
+    if (hasWarn) {
+      warn.style.display = "block";
+      warn.textContent = s.warning;
+    } else {
+      warn.style.display = "none";
+      warn.textContent = "";
+    }
+  }
   if (s.command) {
     cmd.style.display = "block";
-    cmd.textContent = s.command;
+    cmd.textContent =
+      s.pathMismatch && s.expectedCommand
+        ? `当前已注册：${s.command}\n当前目录预期：${s.expectedCommand}`
+        : s.command;
+  } else {
+    cmd.style.display = "none";
   }
 }
 

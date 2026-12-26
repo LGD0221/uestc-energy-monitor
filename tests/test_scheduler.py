@@ -156,6 +156,83 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         mock_enable.assert_called_once_with(4, unit="hour")
 
+    def test_win_status_detects_path_mismatch_and_failed_last_result(self):
+        verbose_out = (
+            "TaskName: \\uestc-energy-monitor\n"
+            "Next Run Time: 2026/12/26 22:03:32\n"
+            "Last Run Time: 2026/12/26 21:23:33\n"
+            "Last Result: -2147024629\n"
+            "Task To Run: E:\\Miniconda\\pythonw.exe C:\\Users\\LGD\\AppData\\Local\\Temp\\tmp123\\main.py check\n"
+            "Start In: C:\\Users\\LGD\\AppData\\Local\\Temp\\tmp123\n"
+        )
+        expected_cmd = [r"E:\Miniconda\pythonw.exe", r"E:\Repo\main.py", "check"]
+        query_res = subprocess.CompletedProcess(args=[], returncode=0, stdout=verbose_out, stderr="")
+        with (
+            patch("uestc_energy.runtime.scheduler.build_check_command", return_value=expected_cmd),
+            patch("uestc_energy.runtime.scheduler.config.app_dir", return_value=Path(r"E:\Repo")),
+            patch("uestc_energy.runtime.scheduler.subprocess.run", return_value=query_res) as mock_run,
+        ):
+            info = scheduler._win_status()
+
+        self.assertIn("/V", mock_run.call_args.args[0])
+        self.assertTrue(info["enabled"])
+        self.assertFalse(info["healthy"])
+        self.assertTrue(info["pathMismatch"])
+        self.assertEqual(info["lastResult"], -2147024629)
+        self.assertIn("路径与当前应用目录不一致", info["warning"])
+        self.assertIn("0x8007010B", info["warning"])
+        self.assertIn("tmp123", info["command"])
+        self.assertEqual(info["expectedCommand"], r"E:\Miniconda\pythonw.exe E:\Repo\main.py check")
+
+    def test_win_status_accepts_matching_paths_and_healthy_codes_zh(self):
+        verbose_out = (
+            "任务名: \\uestc-energy-monitor\n"
+            "下次运行时间: 2026/12/26 22:30:00\n"
+            "上次运行时间: N/A\n"
+            "上次结果: 267011\n"
+            '要运行的任务: "C:\\My App\\runtime\\pythonw.exe" "C:\\My App\\app\\main.py" check\n'
+            "起始于: C:\\My App\n"
+        )
+        expected_cmd = [r"C:\My App\runtime\pythonw.exe", r"C:\My App\app\main.py", "check"]
+        query_res = subprocess.CompletedProcess(args=[], returncode=0, stdout=verbose_out, stderr="")
+        with (
+            patch("uestc_energy.runtime.scheduler.build_check_command", return_value=expected_cmd),
+            patch("uestc_energy.runtime.scheduler.config.app_dir", return_value=Path(r"C:\My App")),
+            patch("uestc_energy.runtime.scheduler.subprocess.run", return_value=query_res),
+        ):
+            info = scheduler._win_status()
+
+        self.assertTrue(info["enabled"])
+        self.assertTrue(info["healthy"])
+        self.assertFalse(info["pathMismatch"])
+        self.assertEqual(info["lastResult"], 267011)
+        self.assertEqual(info["warning"], "")
+
+    def test_win_status_ignores_stale_failure_from_before_reregistration(self):
+        verbose_out = (
+            "TaskName: \\uestc-energy-monitor\n"
+            "Next Run Time: 2026/12/27 02:44:28\n"
+            "Last Run Time: 2026/12/26 21:23:33\n"
+            "Last Result: -2147024629\n"
+            "Start Date: 2026/12/26\n"
+            "Start Time: 21:44:28\n"
+            "Task To Run: E:\\Miniconda\\pythonw.exe E:\\Repo\\main.py check\n"
+            "Start In: E:\\Repo\n"
+        )
+        expected_cmd = [r"E:\Miniconda\pythonw.exe", r"E:\Repo\main.py", "check"]
+        query_res = subprocess.CompletedProcess(args=[], returncode=0, stdout=verbose_out, stderr="")
+        with (
+            patch("uestc_energy.runtime.scheduler.build_check_command", return_value=expected_cmd),
+            patch("uestc_energy.runtime.scheduler.config.app_dir", return_value=Path(r"E:\Repo")),
+            patch("uestc_energy.runtime.scheduler.subprocess.run", return_value=query_res),
+        ):
+            info = scheduler._win_status()
+
+        self.assertTrue(info["enabled"])
+        self.assertTrue(info["healthy"])
+        self.assertFalse(info["pathMismatch"])
+        self.assertEqual(info["warning"], "")
+
 
 if __name__ == "__main__":
     unittest.main()

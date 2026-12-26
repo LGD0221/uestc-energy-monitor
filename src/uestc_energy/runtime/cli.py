@@ -83,8 +83,12 @@ def _handle_schedule(cfg: dict, args: list[str]) -> int:
     if action == "status":
         info = scheduler.get_status()
         print(f"状态：{'已启用' if info.get('enabled') else '未启用'}（{info.get('detail')}）")
+        if info.get("warning"):
+            print(f"警告：{info['warning']}")
         if info.get("command"):
             print(f"命令：{info['command']}")
+        if info.get("pathMismatch") and info.get("expectedCommand"):
+            print(f"预期：{info['expectedCommand']}")
         return 0
     if action == "enable":
         interval = args[1] if len(args) > 1 else cfg.get("scheduleInterval", cfg.get("intervalMinutes", 30))
