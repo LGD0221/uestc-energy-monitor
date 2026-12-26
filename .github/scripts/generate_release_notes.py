@@ -54,6 +54,7 @@ SCOPE_LABELS = {
     "startup": "启动",
     "updater": "更新",
     "docs": "文档",
+    "test": "测试",
 }
 
 
