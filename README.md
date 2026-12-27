@@ -151,6 +151,7 @@ python scripts/build_portable.py --zip
 ```text
 uestc-energy-monitor/
 ├── main.py                      # 程序入口（挂载 src/，支持托盘/Web 与 CLI 子命令）
+├── android/                     # 原生 Android 客户端（Kotlin + Jetpack Compose + 2×1 桌面小组件）
 ├── scripts/                     # Windows 便携版极简启动器源码与构建脚本
 ├── config.json                  # 用户配置（运行后生成于根目录）
 ├── pyproject.toml               # 项目元数据、src 包配置与 ruff 规范
@@ -168,6 +169,18 @@ uestc-energy-monitor/
 │   └── web/                     # 本地 REST/SSE 服务与 static/ 前端资源
 └── tests/                       # 单元测试套件
 ```
+
+---
+
+## Android 客户端
+
+本仓库 `android/` 目录提供了原生 Android 客户端（Kotlin + Jetpack Compose + Material 3，支持 Android 8.0+），完整复用本项目核心查询与静默续期逻辑，无需电脑常开：
+
+- 内置 WebView 统一身份认证登录（免存密码 + 多寝室隔离 + Android Keystore 加密）；
+- 基于 `WorkManager` 联网定时监测（无状态栏常驻通知），支持低余额/会话过期系统通知、夜间免打扰与 PushPlus / Server酱 / 企业微信 / Webhook 外部推送；
+- 内置 SQLite 历史趋势折线图、12 日耗电柱状图、CSV 导出、氛围壁纸切换及 2×1 迷你桌面小组件。
+
+详见 [android/README.md](android/README.md)。
 
 ---
 
