@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">成电电费监控</string>
+    <string name="title_webview_login">统一身份认证登录</string>
+    <string name="widget_description">实时显示寝室剩余电费、电量并支持一键刷新</string>
+</resources>

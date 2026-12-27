@@ -1,0 +1,15 @@
+*.iml
+.gradle/
+local.properties
+.idea/
+.DS_Store
+/build/
+/app/build/
+/outputs/
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Override root .gitignore's unanchored `data/` rule so Kotlin package `.../data/` is tracked
+!data/
